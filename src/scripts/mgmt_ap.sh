@@ -20,18 +20,45 @@ set -euo pipefail
 # Prefer a NON-iwlwifi radio: the built-in Intel 3165 advertises AP but its
 # firmware tears the AP down ~2s after START_AP (won't beacon). An external
 # ath9k_htc / rtl* / mt7* dongle is the real AP. Fall back to whatever exists.
-AP_IF="${AP_IF:-}"
-if [ -z "$AP_IF" ]; then
-    fallback=""
-    for d in /sys/class/net/*/wireless; do
+#
+# Only an interface udev has finished with counts (its /run/udev/data/n<index>
+# entry exists): the card appears as wlan0 and is renamed wlp2s0 a moment
+# later. At boot this unit starts while the driver is still loading, and on
+# 2026-11-27 it took the name before the rename (hostapd then asked for a
+# wlan0 that no longer existed) and, on the boot before, found no card at all
+# and carried on with an empty name.
+SYSNET="${SHUNT_SYSNET:-/sys/class/net}"
+UDEVDB="${SHUNT_UDEVDB:-/run/udev/data}"
+WIFI_WAIT="${SHUNT_WIFI_WAIT:-30}"
+
+detect_ap_if() {
+    local d ifn drv idx fallback=""
+    for d in "$SYSNET"/*/wireless; do
         [ -e "$d" ] || continue
         ifn=$(basename "$(dirname "$d")")
-        drv=$(basename "$(readlink -f "$(dirname "$d")/device/driver" 2>/dev/null)" 2>/dev/null)
+        idx=$(cat "$SYSNET/$ifn/ifindex" 2>/dev/null) || continue
+        [ -e "$UDEVDB/n$idx" ] || continue
+        drv=$(basename "$(readlink -f "$SYSNET/$ifn/device/driver" 2>/dev/null)" 2>/dev/null)
         [ -z "$fallback" ] && fallback="$ifn"
-        if [ "$drv" != "iwlwifi" ]; then AP_IF="$ifn"; break; fi
+        if [ "$drv" != "iwlwifi" ]; then echo "$ifn"; return; fi
     done
-    [ -z "$AP_IF" ] && AP_IF="$fallback"
-fi
+    echo "$fallback"
+}
+
+wait_ap_if() {
+    local _
+    for _ in $(seq 1 "$WIFI_WAIT"); do
+        command -v udevadm >/dev/null 2>&1 && udevadm settle -t 5 2>/dev/null || true
+        AP_IF=$(detect_ap_if)
+        [ -n "$AP_IF" ] && return 0
+        sleep 1
+    done
+    AP_IF=$(detect_ap_if)
+    [ -n "$AP_IF" ]
+}
+
+AP_IF="${AP_IF:-}"
+[ -n "$AP_IF" ] || AP_IF=$(detect_ap_if)
 AP_IP=192.168.99.1
 AP_CIDR=24
 DHCP_START=192.168.99.10
@@ -64,7 +91,12 @@ ap_status() {
 
 ap_up() {
     [ -f "$HOSTAPD_CONF" ] || { echo "ERROR: $HOSTAPD_CONF not found (generate it first)"; exit 1; }
-    [ -d "/sys/class/net/$AP_IF" ] || { echo "ERROR: $AP_IF not present (Wi-Fi firmware?)"; exit 1; }
+    if [ -z "$AP_IF" ] && ! wait_ap_if; then
+        echo "mgmt-ap: Wi-Fi-адаптер не появился за $WIFI_WAIT с — точка доступа не поднимется" >&2
+        logger -t shunt-mgmt-ap "Wi-Fi-адаптер не найден, запасной вход недоступен" 2>/dev/null || true
+        exit 1
+    fi
+    [ -d "$SYSNET/$AP_IF" ] || { echo "ERROR: $AP_IF not present (Wi-Fi firmware?)"; exit 1; }
 
     rfkill unblock wifi 2>/dev/null || true
     # Free the radio from any station-mode manager (EBUSY on AP otherwise)
@@ -130,5 +162,6 @@ case "$ACTION" in
     up)     ap_up ;;
     down)   ap_down ;;
     status) ap_status ;;
-    *)      echo "usage: $0 up|down|status"; exit 1 ;;
+    detect) wait_ap_if && echo "$AP_IF" ;;
+    *)      echo "usage: $0 up|down|status|detect"; exit 1 ;;
 esac
