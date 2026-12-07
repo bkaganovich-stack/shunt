@@ -172,6 +172,18 @@ class TestPlumbing:
         assert "--uid-owner $BRIDGE_UID" in script and "REJECT" in script
         assert "setpriv --reuid=$BRIDGE_UID" in script
 
+    def test_bridge_still_reaches_the_awg_server_itself(self):
+        # The AWG server's own address is routed out of the veth (the tunnel
+        # cannot carry itself), so the REJECT above caught every house
+        # connection to it: ssh to the cascade server died with 2.33.1.
+        script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+        run = script[script.index("run_amnezia() {"):]
+        run = run[:run.index("\n}\n")]
+        rule = ('ip netns exec "$NS" iptables -I OUTPUT 1 -o "$VETH_NS" -d "$ENDPOINT_IP"'
+                ' -m owner --uid-owner $BRIDGE_UID -j ACCEPT')
+        assert rule in run
+        assert run.index(rule) > run.index('route add "$ENDPOINT_IP/32" via "$HOSTIP"')
+
 
 class TestTrustTunnelLoopback:
     def test_loopback_listener_needs_no_credentials(self):
