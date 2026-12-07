@@ -222,10 +222,20 @@ names its stage.
 - DNS: a lookup through `127.0.0.1:5335`;
 - each running egress: `generate_204` through its SOCKS port (1081, 1083, 1084,
   and FPTN's);
-- AmneziaWG: the latest handshake is less than 180 s old.
+- AmneziaWG: the latest handshake is less than 180 s old;
+- sing-box: `sing-box.service` is active and its policy rules (table 2022)
+  are in place, and, while the Proxy page's SOCKS inbound (tag `socks-tg`,
+  port 1080 by default, read from the sing-box config the same way
+  `socks_proxy_status()` does) is enabled, `generate_204` through it. The
+  house's transparent traffic does not pass through sing-box, so without this
+  probe a sing-box that fails to start would pass every other one.
 
-**Manual rollback.** "Вернуть предыдущую версию" in the UI runs the same
-pipeline from step 5 with the previous version as the target.
+**Manual rollback.** "Вернуть предыдущую версию" in the UI runs step 1 (the
+shared lock and the maintenance flag, so it can never run alongside an update
+or a self-update, nor have its restarts fought by the monitors), skips steps
+2-4 (nothing is downloaded, and the target is older by design), then runs
+steps 5-9 with the previous version as the target. Its own judge step rolls
+forward again if the older version breaks what works now.
 
 **First run on an existing gateway (migration).**
 1. Copy each binary in place now into the store, under its own version.
