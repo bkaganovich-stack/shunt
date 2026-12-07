@@ -21,6 +21,8 @@ What it guards (the failure modes seen in production):
   * AmneziaWG sends but hears nothing          -> drop its flows, then restart it
   * a device opening connections in a loop     -> say so, close those addresses
     for that device only (connflood.py)
+  * the egress carrying the house is dead      -> say so, and whose it is: a
+    cascade that is dead beyond a live link to Riga is the server's
 
 It intentionally does NOTHING while a topology switch (xray-topology.service)
 is running, to avoid fighting it.
@@ -33,8 +35,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import diagnose as dg  # noqa: E402
 import provider as pv  # noqa: E402
 import connflood as cf  # noqa: E402
+# egresses.py lives with the web application: /opt/shunt/web when installed,
+# src/web beside src/scripts in the repository. Imported where it is used, so a
+# broken web tree can only cost the egress's name, never the monitor.
+sys.path.insert(0, str(BASE / "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "web"))
 CFG         = BASE / "config"
 NET_CONF    = CFG / "network.conf"
+SETTINGS    = CFG / "settings.json"
 STATE_FILE  = CFG / "health-state.json"
 LOG         = BASE / "logs" / "health.log"
 IPTABLES_SH = BASE / "scripts" / "iptables.sh"
@@ -575,6 +583,77 @@ def clear_attention(kind: str) -> None:
             pass
 
 
+def house_egress() -> tuple[str, str, str]:
+    """
+    (id, label, "host:port") of the egress carrying the house now.
+
+    The ladder's last rung used to probe AdGuard on 127.0.0.1:1081 whatever
+    carried the house. On 2026-12-07 AmneziaWG carried it, the cascade's
+    Riga -> US hop stalled for three minutes, everything tunnelled stopped,
+    and the ladder -- probing a reserve nobody was using -- said "всё в
+    порядке" the whole time. Unreadable settings give AdGuard, as before.
+    """
+    try:
+        import egresses as eg
+        s = json.loads(SETTINGS.read_text())
+        ident = eg.active(s)
+        if ident:
+            return ident, eg.label(s, ident), "%s:%s" % eg.socks(s, ident)
+    except Exception:
+        pass
+    return "adguard", "AdGuard VPN", "127.0.0.1:1081"
+
+# Egresses whose traffic rides AmneziaWG to Riga, so a fresh handshake there
+# says the gateway's half of the path is fine.
+OVER_AWG = ("amnezia", "warp")
+CASCADE_OWNER = "сервер каскада"
+
+def name_egress(d: dict, ident: str, label: str, awg_age: int | None) -> dict:
+    """
+    Put the egress's name on its rung, and when it is the cascade that is dead
+    beyond a live tunnel to Riga, say whose fault that is.
+
+    A fresh AmneziaWG handshake means Riga hears the gateway; if traffic still
+    goes nowhere, the break is on the Riga server or on its link to the US
+    node. Nothing on this box can mend that (restarting AmneziaWG would only
+    drop the one hop that works), and the overview should send a person there
+    rather than to the gateway. Anything above the egress is left as it was.
+    """
+    rung = next((r for r in d.get("rungs", []) if r.get("key") == "egress"), None)
+    if not rung or rung.get("ok") is None:
+        return d
+    if rung["ok"]:
+        rung["detail"] = "%s: туннель отвечает" % label
+        return d
+    if ident in OVER_AWG and awg_age is not None and awg_age <= AWG_STALE_SEC:
+        rung["detail"] = ("%s: туннель до Риги жив (рукопожатие %d с назад), но дальше "
+                          "трафик не идёт — обрыв на сервере в Риге или на звене "
+                          "Рига → США" % (label, awg_age))
+        rung["owner"], rung["fixable_here"] = CASCADE_OWNER, False
+    else:
+        rung["detail"] = "%s не отвечает" % label
+    if d.get("first_unmet") == "egress":
+        d["owner"], d["fixable_here"] = rung["owner"], rung["fixable_here"]
+        d["summary"] = "%s — %s" % (rung["title"], rung["detail"])
+    return d
+
+def note_path(state: dict, d: dict) -> dict:
+    """
+    One line when the path breaks and one when it is back, with how long it
+    was out. health.log held nothing at all for the 2026-12-07 outage; the
+    concern on the overview is gone once it clears, and this is what stays.
+    """
+    now = int(time.time())
+    since = state.get("path_down_since")
+    if not d.get("healthy"):
+        if not since:
+            log("PATH: %s (неисправность: %s)" % (d.get("summary"), d.get("owner") or "—"))
+            state["path_down_since"] = now
+    elif since:
+        log("PATH: путь восстановлен, обрыв длился %d с" % (now - since))
+        state.pop("path_down_since", None)
+    return state
+
 def run_diagnosis(state: dict, wan: str) -> dict:
     """
     Walk the ladder, announce what moved, and keep the verdict where it can be
@@ -582,7 +661,14 @@ def run_diagnosis(state: dict, wan: str) -> dict:
     """
     if not wan:
         return state
-    d = dg.ladder(wan)
+    ident, label, socks = house_egress()
+    d = dg.ladder(wan, socks=socks)
+    if d.get("first_unmet") == "egress" and ident in OVER_AWG:
+        d = name_egress(d, ident, label, awg_handshake_age())
+    else:
+        d = name_egress(d, ident, label, None)
+    d["egress"] = {"id": ident, "label": label}
+    state = note_path(state, d)
     try:
         DIAGNOSIS.write_text(json.dumps(d, ensure_ascii=False))
     except OSError:

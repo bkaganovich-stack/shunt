@@ -1,3 +1,16 @@
+shunt (2.33.6) stable; urgency=medium
+
+  * The health monitor checks the egress that actually carries the house.
+    The diagnosis ladder probed AdGuard on 127.0.0.1:1081 whatever was
+    active; on 2026-12-07 AmneziaWG carried the house, the cascade's
+    Riga -> US hop stalled for three minutes, and the overview said "всё в
+    порядке" throughout. The last rung now names the active egress, and a
+    cascade that is dead beyond a live AmneziaWG handshake is reported as
+    the cascade server's fault, not the gateway's. The start and end of a
+    break, with its length, go to health.log.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Mon, 07 Dec 2026 22:18:00 +0300
+
 shunt (2.33.5) stable; urgency=medium
 
   * The rescue Wi-Fi AP comes up after a reboot again. shunt-mgmt-ap

@@ -2,6 +2,7 @@
 Tests for the health monitor's neighbour check.
 Run:  python -m pytest tests/ -v
 """
+import json
 import sys
 from pathlib import Path
 
@@ -358,7 +359,7 @@ class TestEnvironmentMemory:
         env = {"class": "CGNAT", "prefix": "16", "gateway": "100.116.0.1",
                "lease_band": "короткая", "dhcp_server": "100.116.0.1"}
         readings = iter([env, dict.fromkeys(env), dict(env, dhcp_server="100.200.0.1")])
-        monkeypatch.setattr(hm.dg, "ladder", lambda wan: {"environment": next(readings), "healthy": True})
+        monkeypatch.setattr(hm.dg, "ladder", lambda wan, socks=None: {"environment": next(readings), "healthy": True})
         st = hm.run_diagnosis({}, "enp1s0")
         st = hm.run_diagnosis(st, "enp1s0")          # blank: nothing said, nothing forgotten
         assert raised == [] and st["environment"]["dhcp_server"] == "100.116.0.1"
@@ -468,3 +469,127 @@ class TestResolverRulesFollowTheLease:
         hm.sync_resolver_rules()
         assert [c for c in calls if c[:2] == ("ip", "rule") and c[2] in ("add", "del")] == []
         assert logged == []
+
+
+def _ladder(egress_ok, label_free_detail="туннель не отвечает"):
+    """A ladder as diagnose.ladder writes it, everything up to the egress met."""
+    rungs = [{"key": k, "title": t, "ok": True, "detail": "", "owner": o, "fixable_here": f}
+             for k, t, o, f in hm.dg.RUNGS[:-1]]
+    k, t, o, f = hm.dg.RUNGS[-1]
+    rungs.append({"key": k, "title": t, "ok": egress_ok,
+                  "detail": "туннель отвечает" if egress_ok else label_free_detail,
+                  "owner": o, "fixable_here": f})
+    return {"ts": 1, "healthy": egress_ok, "environment": {}, "rungs": rungs,
+            "first_unmet": None if egress_ok else "egress",
+            "owner": None if egress_ok else o, "fixable_here": False if egress_ok else f,
+            "summary": "всё в порядке" if egress_ok else "%s — %s" % (t, label_free_detail)}
+
+
+class TestTheEgressThatCarriesTheHouse:
+    """
+    2026-12-07: the Riga -> US hop of the own cascade stalled for three minutes
+    and the house lost everything tunnelled. The ladder said "всё в порядке"
+    throughout: its egress rung probed AdGuard on 127.0.0.1:1081, a reserve
+    nobody was using, while AmneziaWG carried the house.
+    """
+
+    def _settings(self, tmp_path, monkeypatch, active="amnezia"):
+        f = tmp_path / "settings.json"
+        f.write_text('{"egress_order": ["amnezia", "trusttunnel", "adguard"], '
+                     '"egress_active": "%s", "egresses": {"amnezia": {"enabled": true}, '
+                     '"trusttunnel": {"enabled": true}}}' % active)
+        monkeypatch.setattr(hm, "SETTINGS", f)
+        import egresses
+        monkeypatch.setattr(egresses, "configured", lambda ident, base=None: True)
+
+    def test_the_house_egress_is_the_active_one(self, tmp_path, monkeypatch):
+        self._settings(tmp_path, monkeypatch)
+        assert hm.house_egress()[0] == "amnezia"
+        assert hm.house_egress()[2] == "192.168.244.6:1083"
+
+    def test_no_settings_means_adguard_as_before(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(hm, "SETTINGS", tmp_path / "missing.json")
+        assert hm.house_egress() == ("adguard", "AdGuard VPN", "127.0.0.1:1081")
+
+    def test_the_ladder_probes_the_house_egress(self, tmp_path, monkeypatch):
+        self._settings(tmp_path, monkeypatch)
+        seen = []
+        monkeypatch.setattr(hm, "DIAGNOSIS", tmp_path / "d.json")
+        monkeypatch.setattr(hm, "raise_attention", lambda *a, **k: None)
+        monkeypatch.setattr(hm, "clear_attention", lambda k: None)
+        monkeypatch.setattr(hm, "log", lambda m: None)
+        monkeypatch.setattr(hm.dg, "ladder",
+                            lambda wan, socks="127.0.0.1:1081": seen.append(socks) or _ladder(True))
+        hm.run_diagnosis({}, "enp1s0")
+        assert seen == ["192.168.244.6:1083"]
+
+    def test_a_healthy_egress_is_named(self):
+        d = hm.name_egress(_ladder(True), "amnezia", "AmneziaWG (свой каскад)", None)
+        assert d["healthy"]
+        assert d["rungs"][-1]["detail"] == "AmneziaWG (свой каскад): туннель отвечает"
+
+    def test_dead_cascade_with_live_link_to_riga_is_beyond_the_gateway(self):
+        d = hm.name_egress(_ladder(False), "amnezia", "AmneziaWG (свой каскад)", 40)
+        assert not d["healthy"]
+        assert d["owner"] == "сервер каскада"
+        assert d["fixable_here"] is False
+        assert d["rungs"][-1]["owner"] == "сервер каскада"
+        assert "Рига" in d["summary"] and "40 с" in d["summary"]
+
+    def test_warp_rides_amnezia_and_is_judged_the_same_way(self):
+        d = hm.name_egress(_ladder(False), "warp", "Cloudflare WARP (через каскад)", 40)
+        assert d["owner"] == "сервер каскада"
+
+    def test_dead_cascade_with_silent_awg_stays_ours(self):
+        # A stale handshake is the gateway's to act on (check_awg); saying
+        # "the server" then would send a person to the wrong box.
+        d = hm.name_egress(_ladder(False), "amnezia", "AmneziaWG (свой каскад)", 600)
+        assert d["owner"] == "на шлюзе" and d["fixable_here"] is True
+        assert "AmneziaWG (свой каскад) не отвечает" in d["summary"]
+
+    def test_dead_adguard_is_not_blamed_on_the_cascade(self):
+        d = hm.name_egress(_ladder(False), "adguard", "AdGuard VPN", 40)
+        assert d["owner"] == "на шлюзе"
+        assert "AdGuard VPN не отвечает" in d["summary"]
+
+    def test_a_failure_above_the_egress_is_left_alone(self):
+        d = _ladder(False)
+        d["rungs"][3].update(ok=False)
+        d["rungs"][-1].update(ok=None, detail="не проверялось — выше по цепочке уже обрыв")
+        d.update(first_unmet="internet", owner="снаружи", summary="Путь в интернет — нет")
+        before = json.dumps(d, sort_keys=True)
+        assert json.dumps(hm.name_egress(d, "amnezia", "AmneziaWG", 40), sort_keys=True) == before
+
+
+class TestOutageIsWrittenDown:
+    """health.log said nothing at all for the whole 2026-12-07 outage."""
+
+    def _run(self, monkeypatch, tmp_path, verdicts):
+        logged, raised, cleared = [], [], []
+        monkeypatch.setattr(hm, "DIAGNOSIS", tmp_path / "d.json")
+        monkeypatch.setattr(hm, "SETTINGS", tmp_path / "missing.json")
+        monkeypatch.setattr(hm, "raise_attention", lambda k, t, d="": raised.append((k, t)))
+        monkeypatch.setattr(hm, "clear_attention", lambda k: cleared.append(k))
+        monkeypatch.setattr(hm, "log", logged.append)
+        monkeypatch.setattr(hm, "awg_handshake_age", lambda now=None: None)
+        it = iter(verdicts)
+        monkeypatch.setattr(hm.dg, "ladder", lambda wan, socks=None: _ladder(next(it)))
+        clock = iter(range(1000, 10000, 60))
+        monkeypatch.setattr(hm.time, "time", lambda: next(clock))
+        st = {}
+        for _ in verdicts:
+            st = hm.run_diagnosis(st, "enp1s0")
+        return logged, raised, cleared
+
+    def test_start_and_end_are_logged_once_each(self, monkeypatch, tmp_path):
+        logged, raised, _ = self._run(monkeypatch, tmp_path, [True, False, False, False, True])
+        path = [m for m in logged if m.startswith("PATH")]
+        assert len(path) == 2
+        assert "AdGuard VPN не отвечает" in path[0]
+        assert "восстановлен" in path[1] and "180 с" in path[1]
+        assert [k for k, _ in raised] == ["path"] * 3
+
+    def test_a_healthy_house_logs_nothing(self, monkeypatch, tmp_path):
+        logged, raised, cleared = self._run(monkeypatch, tmp_path, [True, True])
+        assert not [m for m in logged if m.startswith("PATH")]
+        assert raised == [] and cleared == ["path", "path"]
