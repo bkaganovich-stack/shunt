@@ -1,3 +1,16 @@
+shunt (2.33.4) stable; urgency=medium
+
+  * The house can reach the AmneziaWG server itself again, ssh to the
+    cascade box included. Its address is routed out of the egress
+    namespace's veth, since the tunnel cannot carry itself, and the
+    2.33.1 rule that stops the bridge from opening anything through the
+    veth stopped these connections too: xray accepted them and the bridge
+    was refused, so ssh saw "Connection closed by remote host". The bridge
+    may now open connections to that one address, which leave through the
+    WAN as before 2.33.1. It still cannot reach the gateway itself.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Mon, 07 Dec 2026 19:40:00 +0300
+
 shunt (2.33.3) stable; urgency=medium
 
   * The health monitor keeps the rules that send the provider's DNS

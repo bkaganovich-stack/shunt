@@ -138,6 +138,11 @@ run_amnezia() {
     ip -n "$NS" addr add "$ADDRESS" dev awg0
     ip -n "$NS" link set awg0 mtu "$MTU" up
     ip -n "$NS" route add "$ENDPOINT_IP/32" via "$HOSTIP"
+    # That route takes the house's own connections to the AWG server (ssh to
+    # the cascade box) out of the veth too, where setup's REJECT stopped them
+    # from 2.33.1 on. The server is not the host, so let the bridge reach it,
+    # straight out of the WAN as before 2.33.1.
+    ip netns exec "$NS" iptables -I OUTPUT 1 -o "$VETH_NS" -d "$ENDPOINT_IP" -m owner --uid-owner $BRIDGE_UID -j ACCEPT
     ip -n "$NS" route replace default dev awg0
     # A second port leads to Cloudflare WARP on the Miami server (warp-relay
     # there, reachable only through this tunnel): the "warp" egress. TCP only
