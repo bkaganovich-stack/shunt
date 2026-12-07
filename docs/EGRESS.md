@@ -120,11 +120,11 @@ per-architecture binaries with their own release cycles, repackaged unmodified
 by `packaging/build-egress.sh`. Where each one comes from is in
 `packaging/copyright.egress`:
 
-- **amneziawg-go**: built from `amnezia-vpn/amneziawg-go`, tag v3.1.20260828.
+- **amneziawg-go**: built from `amnezia-vpn/amneziawg-go`, tag v3.1.20261116.
 - **awg**: built from `amnezia-vpn/amneziawg-tools`, tag v3.1.20260812.
   `awg-quick` is deliberately not used, because it rewrites the host's routes
   and resolver.
-- **trusttunnel_client** and **setup_wizard**: the TrustTunnel client 1.1.11
+- **trusttunnel_client** and **setup_wizard**: the TrustTunnel client 1.1.12
   as released by AdGuard, signature verified against key
   `28645AC9776EC4C00BCE2AFC0FE641E7235E2EC6`.
 
@@ -132,12 +132,13 @@ The package is not on the Releases page. Build it yourself from those
 upstream releases: `./packaging/build-egress.sh <dir>`, where `<dir>` holds the
 four binaries, already verified.
 
-Installed on the gateway: `shunt-egress-bin 1.1.11+awg3.1.20260812`.
+Installed on the gateway since 2026-12-07: `shunt-egress-bin 1.1.12+awg3.1.20260812`.
+The version names the TrustTunnel client and `awg`, not amneziawg-go.
 
-    amneziawg-go        sha256 61b9c86489c314feb43c8bbd919ef6eac29eddf8d2320de696dcfc941a7fe0a9
+    amneziawg-go        sha256 985ef484974e97949c969f0e26858d577485e7dc6e2a139d9a8156dd258cbaaf
     awg                 sha256 d3dff54316939fbeda3b148a859e574572db2753d8841ea8c5ce3ce25243a4d4
-    trusttunnel_client  sha256 e01411457f65c498063211fa670d55ea710d3a2d35534acd73438bd514df454a
-    setup_wizard        sha256 ac781f036cda54d6efd1b133b66b9487e0da3f7d6ae36cd3de233cfe7b9d82c4
+    trusttunnel_client  sha256 34efac45a4e52c2b30f2bec266c2f81068d7160a1fb8b7da350e22013b619122
+    setup_wizard        sha256 ae308445545a8c2bdde79ee7c53c892e148a160094f95f7c8303b6294f67968d
 
 ## Keys
 
