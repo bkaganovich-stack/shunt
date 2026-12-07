@@ -1,3 +1,15 @@
+shunt (2.33.5) stable; urgency=medium
+
+  * The rescue Wi-Fi AP comes up after a reboot again. shunt-mgmt-ap
+    started while the Wi-Fi driver was still loading and looked for the
+    card once: on 2026-11-27 it found none and failed on an empty name,
+    and on the next boot it took "wlan0" a moment before udev renamed it
+    "wlp2s0", so hostapd asked for a device that was gone. mgmt_ap.sh now
+    takes only an interface udev has finished with, waits up to 30 s for
+    one, and says so plainly if none appears.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Mon, 07 Dec 2026 20:05:00 +0300
+
 shunt (2.33.4) stable; urgency=medium
 
   * The house can reach the AmneziaWG server itself again, ssh to the
