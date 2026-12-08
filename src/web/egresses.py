@@ -33,7 +33,7 @@ CATALOG = {
     "amnezia":     {"label": "AmneziaWG (свой каскад)", "host": "192.168.244.6", "port": 1083,
                     "unit": "shunt-egress@amnezia.service"},
     "trusttunnel": {"label": "TrustTunnel (свой каскад)", "host": "192.168.244.10", "port": 1084,
-                    "unit": "shunt-egress@trusttunnel.service"},
+                    "unit": "shunt-driver@trusttunnel.service"},
     "fptn":        {"label": "FPTN", "host": "192.168.244.2", "port": 1082,
                     "unit": "shunt-fptn-egress.service"},
     # Cloudflare WARP on the Miami server, reached through the AmneziaWG tunnel:

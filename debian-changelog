@@ -1,3 +1,23 @@
+shunt (2.34.0~beta4) unstable; urgency=low
+
+  * TrustTunnel runs as a driver (step 2 of the egress-drivers plan):
+    shunt-driver@trusttunnel instead of shunt-egress@trusttunnel, same
+    address and port (192.168.244.10:1084), same bridge (the tests hold it
+    against egress-netns.sh's), now with the client sandboxed and the
+    endpoint export handed to it as a credential. The install moves the
+    old unit's state over: enabled stays enabled, running is started.
+  * Its WARP port (AmneziaWG's second road to the relay) is the "warptt"
+    port driver on TrustTunnel's bridge, at the same 192.168.244.10:1086.
+  * Contract: an input may name its stored file ("endpoint.toml"); an
+    adapter says whether it runs before the client or after it is ready
+    ("when"), apart from whether it is in the namespace; a port says where
+    it leads ("via"). TrustTunnel's adapter resolves the endpoint over DoH,
+    the namespace having no resolver.
+  * tools/channel.sh, going back to a release, puts the egresses a beta ran
+    as drivers back under their old units.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 17:06:52 +0300
+
 shunt (2.34.0~beta3) unstable; urgency=low
 
   * The selftest driver resolves over DoH. beta2's plain DNS to 1.1.1.1

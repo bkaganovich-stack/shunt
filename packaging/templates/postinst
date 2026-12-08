@@ -13,11 +13,20 @@ UNITS="shunt.service shunt-web.service shunt-dohproxy.service shunt-health.servi
 # server has issued a configuration for; an exit with no configuration has
 # nothing to run and stays out of the list.
 EGRESSES=""
-for n in amnezia trusttunnel; do
+for n in amnezia; do
     [ -n "$(ls -A "/opt/shunt/config/egress/$n" 2>/dev/null)" ] || continue
     EGRESSES="$EGRESSES shunt-egress@$n.service"
 done
-UNITS="$UNITS$EGRESSES"
+# Egresses that run as drivers (egress_run.py, shunt-driver@). Each moved off
+# shunt-egress@ in its own release; MIGRATED lists them, and the first
+# install that has them takes over the old unit's state (below).
+MIGRATED="trusttunnel"
+DRIVERS=""
+for n in $MIGRATED; do
+    [ -n "$(ls -A "/opt/shunt/config/egress/$n" 2>/dev/null)" ] || continue
+    DRIVERS="$DRIVERS shunt-driver@$n.service"
+done
+UNITS="$UNITS$EGRESSES$DRIVERS"
 
 # Units the package must keep out of the way. Both exist for the same reason:
 # Shunt runs the same software itself, differently. hostapd is started by
@@ -274,6 +283,22 @@ case "$1" in
     for u in $EGRESSES; do
         systemctl enable "$u" >/dev/null 2>&1 || true
     done
+    # An egress moving to its driver keeps what the user set: enabled stays
+    # enabled, running is started again (after the restart loop, which only
+    # restarts what already runs), disabled stays disabled. The old unit is
+    # disabled and stopped first -- both build the same namespace.
+    START_DRIVERS=""
+    for n in $MIGRATED; do
+        old="shunt-egress@$n.service"; new="shunt-driver@$n.service"
+        was_on=0; was_up=0
+        systemctl is-enabled --quiet "$old" 2>/dev/null && was_on=1
+        systemctl is-active --quiet "$old" 2>/dev/null && was_up=1
+        [ "$was_on" = 1 ] || [ "$was_up" = 1 ] || continue
+        systemctl disable --now "$old" >/dev/null 2>&1 || true
+        [ "$was_on" = 1 ] && systemctl enable "$new" >/dev/null 2>&1 || true
+        [ "$was_up" = 1 ] && START_DRIVERS="$START_DRIVERS $new"
+        echo "shunt: $n now runs as a driver ($new)"
+    done
 
     # ══ 3. Switch over ═══════════════════════════════════════════════════════
     # The only part that interrupts anything. Stopping xray-proxy runs its
@@ -371,6 +396,10 @@ case "$1" in
             fi
         done
     fi
+
+    for u in $START_DRIVERS; do
+        systemctl start "$u" >/dev/null 2>&1 || true
+    done
 
     # ══ 4b. Arm the timers ═══════════════════════════════════════════════════
     # Last, so that nothing fires while the switch above is in progress.

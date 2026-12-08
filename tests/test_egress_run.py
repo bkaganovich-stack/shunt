@@ -48,7 +48,7 @@ AWG = {"id": "amnezia", "label": "AmneziaWG", "kind": "tun", "contract": 1,
        "client": {"exec": ["{bin}/amneziawg-go", "awg0"], "ready": {"interface": "awg0"},
                   "capabilities": ["CAP_NET_ADMIN"], "devices": ["/dev/net/tun"]},
        "routing": "runner", "endpoints": "adapter",
-       "adapter": {"in_namespace": True, "capabilities": ["CAP_NET_ADMIN"]}}
+       "adapter": {"in_namespace": True, "when": "after", "capabilities": ["CAP_NET_ADMIN"]}}
 WARP = {"id": "warp", "label": "WARP", "kind": "port", "contract": 1,
         "port": {"host": "amnezia", "port": 1086, "sniff": True,
                  "peers": [{"driver": "trusttunnel", "port": 1086}]}}
@@ -528,3 +528,198 @@ def test_package_ships_runner_units_and_drivers():
                  "shunt-driver-adapter@.service", "shunt-driver-bridge@.service"):
         assert (ROOT / "systemd" / name).is_file()
     assert "egress_run.py" in build
+
+
+# ── step 2: TrustTunnel as a driver ─────────────────────────────────────────
+
+SHIPPED = ROOT / "drivers"
+
+
+def shipped(ident):
+    return er.load(ident, SHIPPED)
+
+
+def legacy_bridge(fn, nsip, port):
+    script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+    env = {"NSIP": nsip, "PORT": port, "WARP_PORT": "1086", "DNS": "10.99.0.2",
+           "WARP_RELAY_HOST": "10.99.0.2", "WARP_RELAY_PORT": "40001", "TT_NSIP": "192.168.244.10"}
+    body = script[script.index(fn + "() {"):]
+    doc = body[body.index("<<JSON\n") + 7:body.index("\nJSON\n")]
+    doc = re.sub(r"\$\{DNS:-[^}]*\}", env["DNS"], doc)
+    return json.loads(re.sub(r"\$([A-Z_]+)", lambda m: env[m.group(1)], doc))
+
+
+class TestTrustTunnelDriver:
+    def test_its_bridge_is_the_one_egress_netns_writes(self):
+        tt = shipped("trusttunnel")
+        e = er.Egress(tt, er.slot("trusttunnel"), FakeSystem())
+        ours = er.bridge_config(e, {}, [tt, shipped("warptt"), shipped("selftest")])
+        old = legacy_bridge("run_trusttunnel", "192.168.244.10", "1084")
+        # Tags are names; what must match is every listener, every road and
+        # which listener takes which road.
+        ren = {"warptt-in": "warp-in", "warptt": "warp"}
+        ours = json.loads(json.dumps(ours), object_hook=lambda d: {
+            k: (ren.get(v, v) if k in ("tag", "outboundTag") else
+                [ren.get(x, x) for x in v] if k == "inboundTag" else v) for k, v in d.items()})
+        assert ours == old
+
+    def test_it_keeps_its_address_port_and_client_listener(self):
+        tt = shipped("trusttunnel")
+        s = er.slot("trusttunnel")
+        assert (s.ns, s.port) == ("192.168.244.10", 1084)
+        assert tt["client"]["ready"]["listen"] == "127.0.0.1:1085"
+
+    def test_the_catalog_points_at_the_driver_unit(self):
+        sys.path.insert(0, str(ROOT / "src" / "web"))
+        import egresses
+        c = egresses.CATALOG["trusttunnel"]
+        assert c["unit"] == "shunt-driver@trusttunnel.service"
+        assert (c["host"], c["port"]) == ("192.168.244.10", 1084)
+
+    def test_traffic_counter_follows_the_veth(self):
+        text = (ROOT / "src/web/main.py").read_text()
+        e = er.Egress(shipped("trusttunnel"), er.slot("trusttunnel"), FakeSystem())
+        assert '"trusttunnel": "%s"' % e.veth in text
+
+    def test_amnezias_warp_fallback_still_lands_on_the_tt_port(self):
+        # egress-netns.sh's AmneziaWG bridge falls back to TT_NSIP:WARP_PORT
+        # and its fail-closed rules allow exactly that.
+        script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+        assert "TT_NSIP=192.168.244.10" in script and "WARP_PORT=1086" in script
+        p = shipped("warptt")["port"]
+        assert (er.slot(p["host"]).ns, p["port"]) == ("192.168.244.10", 1086)
+
+    def test_old_and_new_unit_never_run_together(self):
+        assert unit("shunt-driver@.service")["Conflicts"] == "shunt-egress@%i.service"
+
+    def test_input_file_names_today(self, env):
+        tt = shipped("trusttunnel")
+        e = er.Egress(tt, er.slot("trusttunnel"), FakeSystem())
+        d = env / "config" / "egress" / "trusttunnel"
+        d.mkdir(parents=True)
+        (d / "endpoint.toml").write_text("x")
+        (env / "config" / "settings.json").write_text(
+            json.dumps({"egresses": {"trusttunnel": {"enabled": True, "params": {"anti_dpi": True}}}}))
+        plain, files = er.inputs_of(e)
+        assert files == [("endpoint", d / "endpoint.toml")]
+        assert plain == {"protocol": "http3", "anti_dpi": True}
+
+    def test_adapter_runs_in_the_namespace_before_the_client(self, env):
+        tt = shipped("trusttunnel")
+        e = er.Egress(tt, er.slot("trusttunnel"), FakeSystem(listening=["127.0.0.1:1085",
+                                                                         "192.168.244.10:1084"]))
+        (env / "run" / "trusttunnel").mkdir()
+        assert er.supervise(e, [tt], forever=False) == 0
+        starts = [c[-1] for c in e.sys.calls if c[:2] == ("systemctl", "start")]
+        assert starts[0] == "shunt-driver-adapter@trusttunnel.service"
+        text = er.dropins(e, [("endpoint", Path("/x"))])["shunt-driver-adapter@trusttunnel.service"]
+        assert "NetworkNamespacePath=/run/netns/trusttunnel" in text
+        assert "CapabilityBoundingSet=\n" in text
+        assert '"%d"' in text
+
+
+@pytest.mark.skipif(shutil.which("python3") is None, reason="needs python3")
+class TestTrustTunnelAdapter:
+    def run(self, tmp_path, wizard_rc=0, inputs=None):
+        from test_egress_config import WIZARD
+        bin_ = tmp_path / "bin"
+        bin_.mkdir()
+        wiz = bin_ / "setup_wizard"
+        # The real wizard writes its --settings file; this one copies a fixture
+        # whose endpoint is already an address, so no lookup is made.
+        fixture = tmp_path / "wizard-out.toml"
+        fixture.write_text(re.sub(r'(?m)^addresses\s*=.*$', 'addresses = ["203.0.113.9:443"]', WIZARD))
+        wiz.write_text('#!/bin/sh\n[ "$4" = "$(dirname "$0")/../cred/endpoint" ] || exit 3\n'
+                       'cp "%s" "$6"\nexit %d\n' % (fixture, wizard_rc))
+        wiz.chmod(0o755)
+        (tmp_path / "cred").mkdir()
+        (tmp_path / "cred" / "endpoint").write_text("export")
+        run = tmp_path / "run"
+        run.mkdir()
+        adapter = tmp_path / "adapter"
+        adapter.write_text((SHIPPED / "trusttunnel" / "adapter").read_text().replace(
+            '"/opt/shunt/scripts"', repr(str(ROOT / "src" / "scripts"))))
+        p = subprocess.run([sys.executable, "-I", str(adapter), str(bin_), str(bin_ / ".." / "cred"),
+                            str(run)], input=json.dumps(inputs or {}), capture_output=True, text=True,
+                           timeout=30)
+        return p, run
+
+    def test_writes_the_socks_client_and_names_the_endpoint(self, tmp_path):
+        p, run = self.run(tmp_path, inputs={"protocol": "http2", "anti_dpi": True})
+        assert p.returncode == 0, p.stderr
+        assert p.stdout.strip() == "ENDPOINTS=203.0.113.9"
+        client = (run / "client.toml").read_text()
+        assert 'address = "127.0.0.1:1085"' in client and 'upstream_protocol = "http2"' in client
+        assert "anti_dpi = true" in client
+        assert not (run / "wizard.toml").exists()
+        assert oct((run / "client.toml").stat().st_mode & 0o777) == "0o600"
+
+    def test_wizard_failure_is_one_line_and_exit_1(self, tmp_path):
+        p, run = self.run(tmp_path, wizard_rc=1)
+        assert p.returncode == 1 and "setup_wizard" in p.stderr and "Traceback" not in p.stderr
+        assert not (run / "client.toml").exists()
+
+
+class TestDoh:
+    def test_an_address_is_not_looked_up(self):
+        sys.path.insert(0, str(ROOT / "src" / "scripts"))
+        import egress_config as ec
+        assert ec.resolve4_doh("203.0.113.9", fetch=lambda u: 1 / 0) == "203.0.113.9"
+
+    def test_follows_cname_to_a(self):
+        import egress_config as ec
+        ans = {"Answer": [{"type": 5, "data": "x.example."}, {"type": 1, "data": "198.51.100.4"}]}
+        assert ec.resolve4_doh("vpn.example", fetch=lambda u: ans) == "198.51.100.4"
+
+    def test_second_server_when_the_first_fails(self):
+        import egress_config as ec
+        seen = []
+
+        def fetch(u):
+            seen.append(u)
+            if "1.1.1.1" in u:
+                raise OSError("refused")
+            return {"Answer": [{"type": 1, "data": "198.51.100.5"}]}
+        assert ec.resolve4_doh("vpn.example", fetch=fetch) == "198.51.100.5"
+        assert "1.1.1.1" in seen[0] and "8.8.8.8" in seen[1]
+
+    def test_nothing_found_is_a_value_error(self):
+        import egress_config as ec
+        with pytest.raises(ValueError, match="cannot resolve vpn.example over DoH"):
+            ec.resolve4_doh("vpn.example", tries=2, pause=0, fetch=lambda u: {"Status": 3})
+
+
+class TestContractRefinements:
+    def test_when(self):
+        assert any("adapter.when" in x for x in er.validate(dict(OPENVPN, adapter={"when": "later"})))
+
+    def test_file_only_for_files_and_secrets(self):
+        m = copy.deepcopy(OPENVPN)
+        m["inputs"][1]["file"] = "user.txt"
+        assert any("only a file or secret" in x for x in er.validate(m))
+        m = copy.deepcopy(OPENVPN)
+        m["inputs"][0]["file"] = "../settings.json"
+        assert any("a plain file name" in x for x in er.validate(m))
+
+    def test_via(self):
+        m = copy.deepcopy(WARP)
+        m["port"]["via"] = {"socks": "relay:40001"}
+        assert any("port.via.socks" in x for x in er.validate(m))
+
+
+class TestMigration:
+    post = (ROOT / "packaging/templates/postinst").read_text()
+
+    def test_trusttunnel_is_migrated_not_restarted_under_the_old_unit(self):
+        assert 'MIGRATED="trusttunnel"' in self.post
+        assert re.search(r"for n in amnezia; do", self.post)
+
+    def test_old_unit_goes_before_new_one_starts(self):
+        i = self.post.index('systemctl disable --now "$old"')
+        assert i < self.post.index('systemctl enable "$new"')
+        assert self.post.index("START_DRIVERS=\"$START_DRIVERS $new\"") < \
+            self.post.index('for u in $START_DRIVERS; do')
+
+    def test_rollback_brings_the_old_unit_back(self):
+        ch = (ROOT / "tools/channel.sh").read_text()
+        assert 'systemctl enable --now "shunt-egress@$id.service"' in ch
