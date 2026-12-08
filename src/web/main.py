@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.34.0~beta10"
+VERSION = "2.34.0~beta11"
 
 # ── Bootstrap db + features (import before app creation) ─────────────────────
 import db as _db
@@ -24,6 +24,7 @@ import dnspath as _dns
 import geosite as _geo
 import dnssplit as _dsplit
 import blockprobe as _bp
+import components as _components
 import freezewatch as _fw
 import egresses as _eg
 import dnsnames as _dnames
@@ -5873,15 +5874,17 @@ async def set_analytics_settings(req: AnalyticsSettingsReq, u: str = Depends(aut
 async def check_updates(u: str = Depends(auth_dep)):
     loop = asyncio.get_event_loop()
     xray_ver = get_xray_core_version()
-    xray_info, gw_info = await asyncio.gather(
+    xray_info, gw_info, comp = await asyncio.gather(
         loop.run_in_executor(None, _ft.check_xray_update, xray_ver),
         loop.run_in_executor(None, _ft.check_gateway_update, VERSION),
+        loop.run_in_executor(None, _components.check_components),
     )
     # Cache result
     s = load_settings()
-    s["update_cache"] = {"ts": int(time.time()), "xray": xray_info, "gateway": gw_info}
+    s["update_cache"] = {"ts": int(time.time()), "xray": xray_info, "gateway": gw_info,
+                         "components": comp}
     save_settings(s)
-    return {"xray": xray_info, "gateway": gw_info,
+    return {"xray": xray_info, "gateway": gw_info, "components": comp,
             "checked_at": datetime.now(timezone.utc).isoformat()}
 
 @app.get("/api/updates/cached")
@@ -5891,29 +5894,13 @@ async def get_cached_updates(u: str = Depends(auth_dep)):
 
 @app.post("/api/updates/xray-core")
 async def update_xray_core(u: str = Depends(auth_dep)):
-    """Update xray-core binary. Requires explicit confirmation via ?confirm=1."""
-    # This endpoint only performs the update — caller must confirm in UI
-    s = load_settings()
-    cached = s.get("update_cache", {}).get("xray", {})
-    tag = cached.get("latest")
-    if not tag:
-        raise HTTPException(400, "Run /api/updates/check first")
-    if not cached.get("update_available", False):
-        return {"ok": True, "message": "Already up to date"}
-    current_ver = get_xray_core_version()
-    # Snapshot before update
-    snap_id = create_snapshot("pre_xray_update")
-    loop = asyncio.get_event_loop()
-    ok, msg = await loop.run_in_executor(
-        None, _ft.download_and_install_xray, f"v{tag}")
-    if ok:
-        subprocess.run(["systemctl", "restart", "shunt"], capture_output=True)
-        get_xray_core_version._cache = tag  # type: ignore[attr-defined]
-        _db.log_update("xray-core", current_ver, tag, "ok", msg)
-        return {"ok": True, "message": msg, "snapshot_id": snap_id}
-    else:
-        _db.log_update("xray-core", current_ver, tag, "error", msg)
-        return {"ok": False, "error": msg, "snapshot_id": snap_id}
+    """
+    Retired in component-updates stage 1: it installed whatever upstream
+    called latest, unverified, over a file dpkg owns, inside this request,
+    and never checked the result. Stage 2's updater replaces it.
+    """
+    raise HTTPException(410, "Обновление xray отсюда отключено: оно вернётся с проверкой и откатом")
+
 
 class AutoUpdateReq(BaseModel):
     auto: bool

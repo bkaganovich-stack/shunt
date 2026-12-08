@@ -700,46 +700,6 @@ def check_gateway_update(current_ver: str) -> dict:
                 "update_available": False, "error": str(e)}
 
 
-def _arch_to_xray() -> str:
-    import platform
-    m = platform.machine()
-    return {"x86_64": "64", "aarch64": "arm64-v8a", "armv7l": "arm32-v7a"}.get(m, "64")
-
-
-def download_and_install_xray(tag: str) -> tuple[bool, str]:
-    """Download xray binary for tag, verify, replace. Returns (ok, msg)."""
-    arch  = _arch_to_xray()
-    url   = (f"https://github.com/XTLS/Xray-core/releases/download/"
-             f"{tag}/Xray-linux-{arch}.zip")
-    xray_bin = BASE / "bin" / "xray"
-    with tempfile.TemporaryDirectory() as td:
-        tdp  = Path(td)
-        zf   = tdp / "xray.zip"
-        try:
-            urllib.request.urlretrieve(url, str(zf))
-        except Exception as e:
-            return False, f"download failed: {e}"
-        # unzip
-        r = subprocess.run(["unzip", "-q", str(zf), "-d", str(tdp)],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
-            return False, f"unzip failed: {r.stderr[:100]}"
-        new_bin = tdp / "xray"
-        if not new_bin.exists():
-            return False, "xray binary not found in zip"
-        # smoke test
-        rv = subprocess.run([str(new_bin), "version"],
-                            capture_output=True, text=True, timeout=5)
-        if rv.returncode != 0:
-            return False, "new binary failed version check"
-        # backup old
-        if xray_bin.exists():
-            shutil.copy2(str(xray_bin), str(xray_bin) + ".prev")
-        shutil.copy2(str(new_bin), str(xray_bin))
-        os.chmod(str(xray_bin), 0o755)
-        return True, f"installed {tag}"
-
-
 # ── ANALYTICS BACKGROUND TASK ─────────────────────────────────────────────────
 _ACCESS_LOG_RE = re.compile(
     r"(\d{4}/\d{2}/\d{2} \d{2}:\d{2}):\d{2}"   # ts up to hour+min

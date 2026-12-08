@@ -1248,7 +1248,19 @@
     "Удалить драйвер? Его настройки и данные доступа останутся на шлюзе.": "Remove the driver? Its settings and credentials stay on the gateway.",
     "Драйвер удалён": "Driver removed",
     "Сначала выключите этот выход": "Turn this egress off first",
-    "Драйвер установлен из подписанного списка, версия": "Driver installed from the signed list, version"
+    "Драйвер установлен из подписанного списка, версия": "Driver installed from the signed list, version",
+    "Есть проверенное обновление": "Vetted update available",
+    "Новее у разработчиков, ещё не проверено": "Newer upstream, not vetted yet",
+    "Новая ветка: нужна новая версия Shunt": "New branch: needs a newer Shunt",
+    "Не удалось определить": "Could not determine",
+    "Есть новая версия, ставится вручную": "New version available, installed by hand",
+    "Список проверенных версий": "List of vetted versions",
+    "Компоненты": "Components",
+    "Компонент": "Component",
+    "Проверен": "Vetted",
+    "У разработчиков": "Upstream",
+    "Версия попадает в столбец «Проверен» после того, как её проверил сопровождающий Shunt. Установка из интерфейса появится в следующей версии; до тех пор компоненты обновляются, как раньше.": "A version reaches the Vetted column once the Shunt maintainer has checked it. Installing from the interface comes in the next version; until then components are updated as before.",
+    "Обновление xray отсюда отключено: оно вернётся с проверкой и откатом": "Updating xray from here is disabled: it returns with verification and rollback"
   },
   "patterns": [
     [
