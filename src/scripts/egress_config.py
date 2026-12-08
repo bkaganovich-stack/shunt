@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Turn the configuration files the cascade servers issue into what the egress
-clients on this gateway are started with. Pure text in, text out; the shell
-side (egress-netns.sh) owns namespaces and processes.
+clients on this gateway are started with. Pure text in, text out; the
+drivers' adapters call it, and the runner (egress_run.py) owns namespaces and
+processes.
 
 Two inputs, both written once by an administrator and kept root-only:
 
@@ -155,7 +156,7 @@ def tt_client(wizard: str, socks: str, user: str | None = None, password: str | 
     """
     Rewrite the setup wizard's client config for SOCKS-only use in a namespace.
 
-    egress-netns.sh puts the listener on the namespace's loopback and a bridge
+    The driver puts the listener on the namespace's loopback and a bridge
     in front of it, like every other egress: Shunt speaks to all of them as a
     plain SOCKS address. The client refuses a non-loopback listener without
     credentials, so they are written when given and required off loopback.

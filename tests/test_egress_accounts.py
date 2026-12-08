@@ -60,7 +60,7 @@ class TestFptnToken:
         assert m.FPTN_TOKEN.read_text() == TOKEN + "\n"
         assert stat.S_IMODE(os.stat(m.FPTN_TOKEN).st_mode) == 0o600
         assert m.FPTN_TOKEN.with_name("token.prev").read_text() == "fptn:old\n"
-        assert ["systemctl", "restart", "shunt-fptn-egress"] in runs
+        assert ["systemctl", "restart", "shunt-driver@fptn"] in runs
         assert TOKEN not in r.text
 
     def test_rejects_what_is_not_a_token(self, api):

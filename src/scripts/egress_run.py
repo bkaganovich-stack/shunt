@@ -63,6 +63,15 @@ BRIDGE_UID = 65534                    # nobody; the fail-closed rule matches it
 CAPS = ("CAP_NET_ADMIN", "CAP_NET_RAW", "CAP_NET_BIND_SERVICE")
 DEVICES = ("/dev/net/tun",)
 PLACEHOLDERS = ("bin", "cred", "run", "driver")
+# What a client that must run as uid 0 (client.root: FPTN's refuses anything
+# else) still may not see. Without CAP_DAC_OVERRIDE root reads only what root
+# owns -- which on this box is every secret: the other drivers' runtime
+# directories (/run/private), the vendors' own token files, the system's.
+# Its own credentials stay readable: systemd shows a unit only its own
+# directory under /run/credentials.
+ROOT_HIDDEN = ("/run/private", "/etc/shadow", "/etc/gshadow", "/etc/ssh", "/etc/sudoers",
+               "/etc/sudoers.d", "/etc/fptn-client", "/opt/shunt/logs", "/var/lib",
+               "/home", "/root")
 # json: a structured value the driver's own form edits (AmneziaWG's I1,
 # {"enabled", "value"}); the runner passes it through as stored.
 INPUT_TYPES = ("text", "password", "int", "bool", "choice", "file", "json")
@@ -127,7 +136,7 @@ def validate(m) -> list[str]:
     """Every problem with a manifest, in words; empty if it is sound."""
     errs: list[str] = []
     top = ("id", "label", "kind", "contract", "client", "routing", "endpoints",
-           "inputs", "health", "component", "adapter", "dns", "port", "internal", "runtime_dirs")
+           "inputs", "health", "component", "adapter", "dns", "port", "internal", "runtime_dirs", "log_dirs")
     if not _obj(m, top, "driver", errs):
         return errs
     for k in ("id", "label", "kind", "contract"):
@@ -188,8 +197,10 @@ def validate(m) -> list[str]:
         c = m.get("client")
         if c is None:
             errs.append("driver.client: required")
-        elif _obj(c, ("exec", "env", "ready", "capabilities", "devices"), "client", errs):
+        elif _obj(c, ("exec", "env", "ready", "capabilities", "devices", "root"), "client", errs):
             _argv(c.get("exec"), "client.exec", errs)
+            if "root" in c and not isinstance(c["root"], bool):
+                errs.append("client.root: true or false")
             env = c.get("env", {})
             if not (isinstance(env, dict) and all(
                     isinstance(k, str) and re.match(r"^[A-Z_][A-Z0-9_]*$", k) and isinstance(v, str)
@@ -254,12 +265,13 @@ def validate(m) -> list[str]:
             if "bridge" in d and not _ipv4(d["bridge"]):
                 errs.append("dns.bridge: an IPv4 address")
 
-    rd = m.get("runtime_dirs", [])
-    if not (isinstance(rd, list) and all(isinstance(x, str) and re.match(r"^[a-z][a-z0-9_-]{0,31}$", x)
-                                         for x in rd)):
-        errs.append("driver.runtime_dirs: plain directory names under /run")
-    elif rd and kind == "port":
-        errs.append("driver.runtime_dirs: a port driver runs nothing")
+    for key, under in (("runtime_dirs", "/run"), ("log_dirs", "/var/log")):
+        rd = m.get(key, [])
+        if not (isinstance(rd, list) and all(isinstance(x, str) and re.match(r"^[a-z][a-z0-9_-]{0,31}$", x)
+                                             for x in rd)):
+            errs.append("driver.%s: plain directory names under %s" % (key, under))
+        elif rd and kind == "port":
+            errs.append("driver.%s: a port driver runs nothing" % key)
 
     seen = set()
     inputs = m.get("inputs", [])
@@ -426,6 +438,9 @@ class System:
     def has(self, prog: str) -> bool:
         from shutil import which
         return which(prog) is not None
+
+    def exists(self, path: str) -> bool:
+        return os.path.exists(path)
 
 
 @dataclass
@@ -649,15 +664,24 @@ def dropins(e: Egress, files: list[tuple[str, Path]]) -> dict[str, str]:
     # Extra runtime directories the client and its adapter share (AmneziaWG's
     # UAPI socket in /run/amneziawg), each the unit user's own.
     runtime = ["RuntimeDirectory=%s" % x for x in m.get("runtime_dirs", [])]
+    # A client that insists on a log file of its own (FPTN: /var/log/fptn)
+    # gets that directory and no other place to write.
+    runtime += ["LogsDirectory=%s" % x for x in m.get("log_dirs", [])]
     creds = ["LoadCredential=inputs:%s/inputs.json" % rd]
     creds += ["LoadCredential=%s:%s" % (k, f) for k, f in files]
     out = {}
     c = m.get("client")
     if c:
         caps = " ".join(c.get("capabilities", []))
-        lines = ["[Service]", "ExecStart=", "ExecStart=" + expand(e, c["exec"]),
-                 "User=shunt-%s" % e.id,
-                 "CapabilityBoundingSet=" + caps, "AmbientCapabilities=" + caps]
+        lines = ["[Service]", "ExecStart=", "ExecStart=" + expand(e, c["exec"])]
+        if c.get("root"):
+            # uid 0 with only the capabilities listed: no DAC override, no
+            # SYS_ADMIN, read-only system, and root's own secrets hidden.
+            lines += ["DynamicUser=no", "User=root"]
+            lines += ["InaccessiblePaths=-%s" % x for x in ROOT_HIDDEN]
+        else:
+            lines.append("User=shunt-%s" % e.id)
+        lines += ["CapabilityBoundingSet=" + caps, "AmbientCapabilities=" + caps]
         lines += ["DeviceAllow=%s rw" % d for d in c.get("devices", [])]
         lines += ["Environment=%s" % _q("%s=%s" % kv) for kv in sorted(c.get("env", {}).items())]
         lines += runtime
@@ -814,8 +838,26 @@ def wait_for(e: Egress, test, timeout: float, step: float = 0.2) -> bool:
     return test()
 
 
+def component_missing(e: Egress) -> str | None:
+    """
+    The program the driver's component names, when it is not installed. A
+    client from a package the box may lack (FPTN's is a Suggests) fails
+    here, before any veth is built: a start that fails after building one
+    makes the AdGuard client reconnect, and the old unit's
+    ConditionPathExists kept that from happening once a minute.
+    """
+    v = (e.m.get("component") or {}).get("version")
+    if not v:
+        return None
+    prog = re.sub(r"\{(bin|driver)\}", lambda mm: {"bin": BIN, "driver": str(DRIVERS / e.id)}[mm.group(1)], v[0])
+    return None if e.sys.exists(prog) else prog
+
+
 def setup(e: Egress, drivers: list[dict]) -> None:
     teardown(e)
+    gone = component_missing(e)
+    if gone:
+        raise RuntimeError("%s: %s is not installed" % (e.id, gone))
     w = wait_wan(e.sys)
     wait_clock(e.sys)
     plain, files = inputs_of(e)

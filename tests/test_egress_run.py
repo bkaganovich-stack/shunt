@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The scripts the driver runner replaced, frozen (tests/legacy/README.md).
+LEGACY = ROOT / "tests" / "legacy"
 sys.path.insert(0, str(ROOT / "src" / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 import egress_run as er  # noqa: E402
@@ -83,6 +85,11 @@ class FakeSystem(er.System):
 
     def has(self, prog):
         return True
+
+    missing = ()
+
+    def exists(self, path):
+        return path not in self.missing
 
 
 @pytest.fixture
@@ -248,7 +255,7 @@ def legacy_setup(tmp_path, name):
     for prog in ("ip", "iptables", "conntrack", "timedatectl"):
         (fake / prog).write_text(FAKE)
         (fake / prog).chmod(0o755)
-    script = (ROOT / "src/scripts/egress-netns.sh").read_text().replace(
+    script = (LEGACY / "egress-netns.sh").read_text().replace(
         "RUN=/run/shunt-egress/$NAME", "RUN=%s/run/$NAME" % tmp_path)
     (tmp_path / "egress-netns.sh").write_text(script)
     log = tmp_path / "log"
@@ -540,7 +547,7 @@ def shipped(ident):
 
 
 def legacy_bridge(fn, nsip, port):
-    script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+    script = (LEGACY / "egress-netns.sh").read_text()
     env = {"NSIP": nsip, "PORT": port, "WARP_PORT": "1086", "DNS": "10.99.0.2",
            "WARP_RELAY_HOST": "10.99.0.2", "WARP_RELAY_PORT": "40001", "TT_NSIP": "192.168.244.10"}
     body = script[script.index(fn + "() {"):]
@@ -584,7 +591,7 @@ class TestTrustTunnelDriver:
     def test_amnezias_warp_fallback_still_lands_on_the_tt_port(self):
         # egress-netns.sh's AmneziaWG bridge falls back to TT_NSIP:WARP_PORT
         # and its fail-closed rules allow exactly that.
-        script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+        script = (LEGACY / "egress-netns.sh").read_text()
         assert "TT_NSIP=192.168.244.10" in script and "WARP_PORT=1086" in script
         p = shipped("warptt")["port"]
         assert (er.slot(p["host"]).ns, p["port"]) == ("192.168.244.10", 1086)
@@ -751,7 +758,8 @@ class TestMigration:
 
     def test_rollback_brings_the_old_unit_back(self):
         ch = (ROOT / "tools/channel.sh").read_text()
-        assert 'systemctl enable --now "shunt-egress@$id.service"' in ch
+        assert 'systemctl enable --now "$u"' in ch
+        assert "fptn) u=shunt-fptn-egress.service" in ch and 'u="shunt-egress@$id.service"' in ch
 
 
 # ── step 3: AmneziaWG and WARP as drivers ───────────────────────────────────
@@ -912,3 +920,186 @@ class TestContractStep3:
 
     def test_runtime_dirs_are_plain_names(self):
         assert any("runtime_dirs" in x for x in er.validate(dict(TT, runtime_dirs=["../etc"])))
+
+
+# ── step 4: FPTN as a driver ────────────────────────────────────────────────
+
+def legacy_fptn_bridge():
+    script = (LEGACY / "fptn-egress.sh").read_text()
+    doc = script[script.index('cat > "$CONF" <<EOF\n') + 20:script.index("\nEOF\n")]
+    return json.loads(doc.replace("$NSIP", "192.168.244.2").replace("$SOCKS_PORT", "1082"))
+
+
+class TestFptnDriver:
+    def egress(self, **kw):
+        return er.Egress(shipped("fptn"), er.slot("fptn"), FakeSystem(**kw))
+
+    def test_keeps_its_address_and_port(self, env):
+        e = self.egress()
+        assert (e.slot.ns, e.slot.port, e.slot.host, e.slot.subnet) == \
+            ("192.168.244.2", 1082, "192.168.244.1", "192.168.244.0/30")
+        assert e.veth == "vd0"
+
+    def test_its_bridge_is_the_one_fptn_egress_wrote(self, env):
+        assert er.bridge_config(self.egress(), {}, [shipped("fptn")]) == legacy_fptn_bridge()
+
+    def test_fail_closed_as_before(self, env):
+        e = self.egress()
+        rules = output_rules(er.plumbing(e, "enp1s0", er.peers_of(e, [shipped("fptn")])))
+        pkt = lambda dst, **kw: dict({"dev": "vd0n", "dst": dst, "state": "NEW", "proto": "tcp",
+                                      "dport": 443, "uid": 65534, "dir": "ORIGINAL"}, **kw)
+        for dst in ("192.168.244.1", "192.168.244.5", "1.1.1.1", "172.20.0.1"):
+            assert _verdict(rules, pkt(dst)) == "REJECT", dst
+            assert _verdict(rules, pkt(dst, state="ESTABLISHED")) == "REJECT", dst
+        assert _verdict(rules, pkt("192.168.244.1", state="ESTABLISHED", dir="REPLY")) == "ACCEPT"
+        # The client (root) reaches its server over the veth.
+        assert _verdict(rules, pkt("203.0.113.52", uid=0)) == "ACCEPT"
+
+    def test_client_is_root_with_net_admin_only_and_secrets_hidden(self, env):
+        d = er.dropins(self.egress(), [("token", Path("/opt/shunt/config/egress/fptn/token"))])
+        client = d["shunt-driver-client@fptn.service"].splitlines()
+        assert "User=root" in client and "DynamicUser=no" in client
+        assert "CapabilityBoundingSet=CAP_NET_ADMIN" in client
+        for p in ("/run/private", "/etc/shadow", "/etc/ssh", "/etc/fptn-client", "/root"):
+            assert "InaccessiblePaths=-%s" % p in client, p
+        assert "LogsDirectory=fptn" in client
+        assert "LoadCredential=token:/opt/shunt/config/egress/fptn/token" in client
+        assert not any(l.startswith("User=shunt-") for l in client)
+
+    def test_other_drivers_stay_dynamic_users(self, env):
+        e = er.Egress(shipped("amnezia"), er.slot("amnezia"), FakeSystem())
+        client = er.dropins(e, [])["shunt-driver-client@amnezia.service"]
+        assert "User=shunt-amnezia" in client and "User=root" not in client
+        assert "InaccessiblePaths" not in client
+
+    def test_template_keeps_its_sandbox_under_the_root_drop_in(self):
+        u = unit("shunt-driver-client@.service")
+        for k in ("ProtectSystem", "NoNewPrivileges", "InaccessiblePaths", "PrivateTmp"):
+            assert k in u, k
+
+    def test_missing_client_stops_setup_before_any_veth(self, env):
+        d = env / "config" / "egress" / "fptn"
+        d.mkdir(parents=True)
+        (d / "token").write_text("fptn:x")
+        e = self.egress()
+        e.sys.missing = ("/usr/bin/fptn-client-cli",)
+        with pytest.raises(RuntimeError, match="fptn-client-cli is not installed"):
+            er.setup(e, [])
+        assert not any(c[:3] == ("ip", "link", "add") for c in e.sys.calls)
+
+    def test_inputs_from_the_files_the_servers_page_writes(self, env):
+        d = env / "config" / "egress" / "fptn"
+        d.mkdir(parents=True)
+        (env / "fptn-token").write_text("fptn:abc")
+        (env / "config" / "fptn-server").write_text("Czechia-Premium\n")
+        (d / "token").symlink_to(env / "fptn-token")
+        (d / "server").symlink_to("../../fptn-server")
+        plain, files = er.inputs_of(self.egress())
+        assert plain == {"server": "Czechia-Premium", "bypass": "obfuscation"}
+        assert files == [("token", d / "token")]
+
+    def test_rest_of_shunt_points_at_the_driver(self):
+        sys.path.insert(0, str(ROOT / "src" / "web"))
+        import egresses
+        assert egresses.CATALOG["fptn"]["unit"] == "shunt-driver@fptn.service"
+        main = (ROOT / "src/web/main.py").read_text()
+        assert 'FPTN_UNIT = "shunt-driver@fptn"' in main and '"fptn": "vd0"' in main
+        for gone in ("src/scripts/fptn-egress.sh", "src/scripts/egress-netns.sh", "src/doh_proxy_ns.py",
+                     "systemd/shunt-fptn-egress.service", "systemd/shunt-egress@.service"):
+            assert not (ROOT / gone).exists(), gone
+
+
+class TestFptnClientWrapper:
+    def run(self, tmp_path, inputs):
+        bin_ = tmp_path / "bin"
+        bin_.mkdir()
+        (bin_ / "ip").write_text("#!/bin/sh\necho 'default via 192.168.244.1 dev vd0n'\n")
+        (bin_ / "ip").chmod(0o755)
+        fake = tmp_path / "fptn-client-cli"
+        fake.write_text('#!/bin/sh\nfor a in "$@"; do echo "$a"; done\n')
+        fake.chmod(0o755)
+        cred = tmp_path / "cred"
+        cred.mkdir()
+        (cred / "token").write_text("fptn:secret\n")
+        (cred / "inputs").write_text(json.dumps(inputs))
+        w = tmp_path / "client"
+        w.write_text((SHIPPED / "fptn" / "client").read_text().replace("/usr/bin/fptn-client-cli", str(fake)))
+        p = subprocess.run(["sh", str(w), str(cred)], capture_output=True, text=True, timeout=30,
+                           env={"PATH": "%s:/usr/bin:/bin" % bin_})
+        assert p.returncode == 0, p.stderr
+        a = p.stdout.splitlines()
+        return {a[i]: a[i + 1] for i in range(0, len(a) - 1) if a[i].startswith("--")}
+
+    def test_hands_over_token_route_server_and_bypass(self, tmp_path):
+        args = self.run(tmp_path, {"server": "USA-2", "bypass": "sni-spoofing-chrome-149"})
+        assert args["--access-token"] == "fptn:secret"
+        assert (args["--out-network-interface"], args["--gateway-ip"]) == ("vd0n", "192.168.244.1")
+        assert (args["--preferred-server"], args["--bypass-method"]) == ("USA-2", "sni-spoofing-chrome-149")
+        assert (args["--tun-interface-name"], args["--tun-interface-ip"]) == ("fptn0", "10.77.0.1")
+        assert args["--enable-ad-block"] == "false"
+
+    def test_obfuscation_when_unset(self, tmp_path):
+        assert self.run(tmp_path, {"server": "USA-2"})["--bypass-method"] == "obfuscation"
+
+    def test_shipped_executable(self):
+        import stat
+        assert (SHIPPED / "fptn" / "client").stat().st_mode & stat.S_IXUSR
+        assert "client) install -m 755" in (ROOT / "packaging/build.sh").read_text() or \
+            "adapter|client) install -m 755" in (ROOT / "packaging/build.sh").read_text()
+
+
+class TestContractStep4:
+    def test_root_is_a_bool(self):
+        m = copy.deepcopy(TT)
+        m["client"]["root"] = "yes"
+        assert any("client.root" in x for x in er.validate(m))
+
+    def test_log_dirs_are_plain_names(self):
+        assert any("log_dirs" in x for x in er.validate(dict(TT, log_dirs=["../var"])))
+        assert not er.validate(dict(TT, log_dirs=["tt"]))
+
+
+class TestFptnMigration:
+    post = (ROOT / "packaging/templates/postinst").read_text()
+
+    def test_old_unit_is_retired_and_out_of_the_units(self):
+        assert re.search(r'^RETIRED="[^"]*shunt-fptn-egress\.service', self.post, re.M)
+        units = self.post[self.post.index('UNITS="'):self.post.index('"', self.post.index('UNITS="') + 7)]
+        assert "shunt-fptn-egress" not in units      # fptn-resolv-heal stays
+
+    def test_enablement_follows_the_setting(self):
+        i = self.post.index('if [ "$fptn_on" = 1 ]; then')
+        block = self.post[i:i + 200]
+        assert "systemctl enable shunt-driver@fptn.service" in block
+        assert "systemctl disable shunt-driver@fptn.service" in block
+
+    def test_running_old_unit_hands_over(self):
+        i = self.post.index("systemctl is-active --quiet shunt-fptn-egress.service")
+        block = self.post[i:i + 300]
+        assert "systemctl stop shunt-fptn-egress.service" in block
+        assert 'START_DRIVERS="$START_DRIVERS shunt-driver@fptn.service"' in block
+        assert i < self.post.index("for u in $START_DRIVERS; do")
+
+    def test_leftovers_are_cleared_only_where_the_old_script_ran(self):
+        # The driver's namespace is called fptn too; only veth-fptn is the old one's.
+        i = self.post.index("if ip link show veth-fptn")
+        block = self.post[i:self.post.index("\n    fi\n", i)]
+        assert "ip netns del fptn" in block and "pkill" not in block
+        assert "ip netns del fptn" not in self.post[:i]
+
+    def test_inputs_are_linked_to_where_the_page_writes(self):
+        assert 'ln -sfn /etc/fptn-client/token "$BASE/config/egress/fptn/token"' in self.post
+        assert 'ln -sfn ../../fptn-server "$BASE/config/egress/fptn/server"' in self.post
+
+    def test_inputs_are_linked_only_after_a_migration_moved_the_config(self):
+        # mv $OLD/config $BASE/config into an existing $BASE/config would
+        # land in $BASE/config/config (Codex, PR #20).
+        assert self.post.index('mv "$OLD/config"') < self.post.index('install -d -m 700 "$BASE/config/egress/fptn"')
+
+
+def test_clone_stops_fptn_by_both_names():
+    clone = (ROOT / "packaging/shunt-clone.sh").read_text()
+    i = clone.index("for u in shunt-agwatch.timer")
+    block = clone[i:clone.index("done'", i)]
+    assert "shunt-driver@fptn.service" in block and "shunt-fptn-egress.service" in block
+    assert 'systemctl disable --now "$u"' in block and 'systemctl mask "$u"' in block

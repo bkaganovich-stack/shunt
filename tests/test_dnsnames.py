@@ -215,8 +215,8 @@ class TestThePathIsNotFrozen:
 
 class TestOnlyOneResolverRecords:
     """
-    fptn-egress.sh generates the namespace resolver by rewriting doh_proxy.py's
-    LISTEN line and nothing else, so everything else is inherited. Both share a
+    fptn-egress.sh (until 2.34) generated the namespace resolver by rewriting
+    doh_proxy.py's LISTEN line and nothing else, so everything else is inherited. Both share a
     filesystem, and the namespace one never sees a household query -- so its
     empty map overwrote the real one every thirty seconds. The symptom was a
     file resetting to {} while every piece of code tested correct in isolation.

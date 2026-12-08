@@ -1,3 +1,25 @@
+shunt (2.34.0~beta7) unstable; urgency=low
+
+  * FPTN runs as a driver (step 4 of the egress-drivers plan):
+    shunt-driver@fptn instead of shunt-fptn-egress, at the same address and
+    port (192.168.244.2:1082) with the same bridge and fail-closed rules.
+    Its client refuses to run as anything but root, so it runs as uid 0 with
+    only CAP_NET_ADMIN, a read-only system and root's secrets hidden. It
+    gets the token as a credential and needs no resolver: the namespace DNS
+    proxy (fptn-ns-dns) is gone. Its enablement still follows the setting.
+  * FPTN's bypass method is an input and defaults to obfuscation. The
+    client's own default got no ServerHello from any server on 2026-12-08.
+  * egress-netns.sh, fptn-egress.sh, doh_proxy_ns.py and
+    shunt-egress@.service are removed. The tests keep frozen copies to hold
+    the runner to them.
+  * Contract: a client may run as root ("root"), may have log directories
+    ("log_dirs"), and a driver whose component is not installed does not
+    build its namespace.
+  * tools/channel.sh, going back to a release, puts FPTN back under
+    shunt-fptn-egress.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 18:08:26 +0300
+
 shunt (2.34.0~beta6) unstable; urgency=low
 
   * AmneziaWG runs as a driver (step 3 of the egress-drivers plan):

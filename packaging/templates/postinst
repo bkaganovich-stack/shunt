@@ -6,14 +6,13 @@ BASE=/opt/shunt
 OLD=/opt/xray-proxy
 UNITS="shunt.service shunt-web.service shunt-dohproxy.service shunt-health.service
        shunt-agwatch.service shunt-agwatch.timer shunt-mgmt-ap.service
-       shunt-fptn-egress.service shunt-geoupdate.timer
+       shunt-geoupdate.timer
        shunt-nic-offload.service shunt-offload-watch.service
        shunt-offload-watch.timer fptn-resolv-heal.service"
 # The cascade egresses are instances of one template, one per exit the cascade
 # server has issued a configuration for; an exit with no configuration has
 # nothing to run and stays out of the list.
-# Every cascade egress now runs as a driver; shunt-egress@ remains only for
-# a downgrade's sake until step 4 removes it.
+# Every egress in a namespace now runs as a driver; the template is gone.
 EGRESSES=""
 # Egresses that run as drivers (egress_run.py, shunt-driver@). Each moved off
 # shunt-egress@ in its own release; MIGRATED lists them, and the first
@@ -27,7 +26,7 @@ UNITS="$UNITS$EGRESSES"
 # Shunt runs the same software itself, differently. hostapd is started by
 # shunt-mgmt-ap.service against a generated configuration, and the distribution
 # unit would race it for the radio; fptn-client runs inside a network namespace
-# under shunt-fptn-egress.service, and the distribution unit would put the
+# under shunt-driver@fptn.service, and the distribution unit would put the
 # tunnel on the host instead, where it rewrites the gateway's own resolv.conf.
 # Masked on the live gateway since September and recorded nowhere until now --
 # a reinstall would have had both of them enabled and fighting.
@@ -36,7 +35,7 @@ CONFLICTING="hostapd.service fptn-client.service"
 # Units this package used to ship and no longer does. They are disabled and
 # removed on every configure, so a box that installed 2.0.0 stops carrying an
 # enabled unit whose ExecStart does not exist.
-RETIRED="shunt-first-boot.service"
+RETIRED="shunt-first-boot.service shunt-fptn-egress.service"
 
 # Old unit -> its replacement. Used both to retire the old units and to bring
 # back up exactly what was running before, so that migrating a live gateway
@@ -48,7 +47,7 @@ MAP="xray-proxy.service:shunt.service
      xray-agwatch.service:shunt-agwatch.service
      xray-agwatch.timer:shunt-agwatch.timer
      xray-mgmt-ap.service:shunt-mgmt-ap.service
-     fptn-egress.service:shunt-fptn-egress.service
+     fptn-egress.service:shunt-driver@fptn.service
      xray-geoupdate.service:shunt-geoupdate.service
      xray-geoupdate.timer:shunt-geoupdate.timer"
 
@@ -266,15 +265,16 @@ case "$1" in
             "$f" 2>/dev/null && fptn_on=1
         break
     done
-    case " $RESUME " in *" shunt-fptn-egress.service "*) fptn_on=1;; esac
+    case " $RESUME " in *" shunt-driver@fptn.service "*) fptn_on=1;; esac
     for u in $UNITS; do
         [ -f "/lib/systemd/system/$u" ] || continue
-        if [ "$u" = shunt-fptn-egress.service ] && [ "$fptn_on" = 0 ]; then
-            systemctl disable "$u" >/dev/null 2>&1 || true
-            continue
-        fi
         systemctl enable "$u" >/dev/null 2>&1 || true
     done
+    if [ "$fptn_on" = 1 ]; then
+        systemctl enable shunt-driver@fptn.service >/dev/null 2>&1 || true
+    else
+        systemctl disable shunt-driver@fptn.service >/dev/null 2>&1 || true
+    fi
     for u in $EGRESSES; do
         systemctl enable "$u" >/dev/null 2>&1 || true
     done
@@ -294,6 +294,33 @@ case "$1" in
         [ "$was_up" = 1 ] && START_DRIVERS="$START_DRIVERS $new"
         echo "shunt: $n now runs as a driver ($new)"
     done
+    # FPTN ran under a unit of its own (shunt-fptn-egress, fptn-egress.sh)
+    # until 2.34.0~beta7. dpkg has removed its script by now, so stopping the
+    # old unit runs no teardown: what the script built is taken down here,
+    # where it differs from what the driver's own setup clears (the same
+    # /30, the same NAT and FORWARD rules). Its enablement followed the
+    # setting and still does (fptn_on, above).
+    if systemctl is-active --quiet shunt-fptn-egress.service 2>/dev/null; then
+        systemctl stop shunt-fptn-egress.service >/dev/null 2>&1 || true
+        START_DRIVERS="$START_DRIVERS shunt-driver@fptn.service"
+        echo "shunt: fptn now runs as a driver (shunt-driver@fptn.service)"
+    fi
+    systemctl stop fptn-ns-dns.service >/dev/null 2>&1 || true
+    systemctl reset-failed fptn-ns-dns.service shunt-fptn-egress.service >/dev/null 2>&1 || true
+    # Only the old script's own veth tells its leftovers apart: the driver's
+    # namespace is called fptn too, and runs its client by the same name.
+    if ip link show veth-fptn >/dev/null 2>&1; then
+        ip netns pids fptn 2>/dev/null | xargs -r kill -9 >/dev/null 2>&1 || true
+        [ -f /run/fptn-bridge.pid ] && kill "$(cat /run/fptn-bridge.pid)" >/dev/null 2>&1 || true
+        ip netns del fptn >/dev/null 2>&1 || true
+        ip link del veth-fptn >/dev/null 2>&1 || true
+        # The driver adds this rule once and removes it once.
+        ip rule del from 192.168.244.0/30 priority 40 lookup main >/dev/null 2>&1 || true
+    fi
+    rm -f /run/fptn-bridge.pid /opt/shunt/doh_proxy_ns.py
+    rm -rf /etc/netns/fptn
+    iptables -t nat -D PREROUTING -s 192.168.244.0/30 -p udp --dport 53 -j RETURN >/dev/null 2>&1 || true
+    iptables -t nat -D PREROUTING -s 192.168.244.0/30 -p tcp --dport 53 -j RETURN >/dev/null 2>&1 || true
 
     # ══ 3. Switch over ═══════════════════════════════════════════════════════
     # The only part that interrupts anything. Stopping xray-proxy runs its
@@ -391,6 +418,15 @@ case "$1" in
             fi
         done
     fi
+
+    # The driver reads its inputs from config/egress/fptn; the servers page
+    # keeps writing the token and the server where it always has. Only now:
+    # before the switch-over a migration still has to move $OLD/config to
+    # $BASE/config, and a directory made there first would swallow it
+    # ($BASE/config/config).
+    install -d -m 700 "$BASE/config/egress/fptn"
+    [ -e "$BASE/config/egress/fptn/token" ] || ln -sfn /etc/fptn-client/token "$BASE/config/egress/fptn/token"
+    [ -e "$BASE/config/egress/fptn/server" ] || ln -sfn ../../fptn-server "$BASE/config/egress/fptn/server"
 
     # Drivers that run pick up the new runner and manifests. Enabled ones that
     # do not run are started: 2.34.0~beta1-beta4's prerm stopped every driver

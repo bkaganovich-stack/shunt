@@ -421,6 +421,49 @@ probes again, going back by itself if an egress that answered stops answering;
   `relay-awg`/`relay-tt` pair did; fail-closed lets exactly that one
   host:port through.
 
+### Corrections from step 4 (FPTN)
+
+- `client.root`: `fptn-client-cli` refuses to run unless its uid is 0 ("You
+  must be root to run this program"). A root client keeps the template's
+  sandbox and gets only the capabilities it lists, so it has no
+  `CAP_DAC_OVERRIDE` and can read only what root owns. The runner hides what
+  root owns that is secret (`ROOT_HIDDEN`): `/run/private` (the other drivers'
+  runtime directories), the shadow files, ssh keys, sudoers and the vendors'
+  token files. Its own credentials stay readable, because systemd (259) shows
+  a unit only its own directory under `/run/credentials`. Checked on the
+  gateway: uid 0, `CapEff` `CAP_NET_ADMIN` only, `/etc/shadow` and
+  `/run/private` denied.
+- `log_dirs`: the client writes `/var/log/fptn` and fails to start ("Logger
+  initialization failed") without it. The directory becomes `LogsDirectory=`.
+- `dns.client` stays `none`. Every server in an FPTN token is an IPv4
+  address, so the client needs no resolver, and the old DoH proxy on the
+  veth (`fptn-ns-dns`, `doh_proxy_ns.py`) is gone. The client's attempts to
+  rewrite `/etc/resolv.conf` fail on the read-only system and change
+  nothing. The host's file was checked unchanged.
+- `component` is used for the first time. If the program its `version`
+  names is missing (the FPTN package is only a Suggests), setup stops before
+  it builds a veth. The old unit's `ConditionPathExists` did the same: a
+  start that fails after a veth exists makes the AdGuard client reconnect.
+- The client takes the token only on its command line. A wrapper in the
+  driver (`client`) reads it from the credentials and finds the veth and
+  gateway from the namespace's default route. A driver may ship `client` as
+  well as `adapter`, and both are installed executable.
+- The token and the server name stay where the servers page writes them
+  (`/etc/fptn-client/token`, `config/fptn-server`). postinst links them into
+  `config/egress/fptn/` (`token`, `server`).
+- Migration: dpkg removes `fptn-egress.sh` before postinst runs, so the old
+  unit stops with no teardown. postinst clears what that script left behind
+  and the driver's own setup does not: `fptn-ns-dns`, the port-53 RETURN
+  rules and `veth-fptn`. It does so only when `veth-fptn` exists, because the
+  driver's namespace is also called `fptn`.
+- `egress-netns.sh`, `fptn-egress.sh` and `shunt-egress@.service` are frozen
+  in `tests/legacy/`. The runner is still held to them there.
+- Observed while testing: with the client's default bypass method
+  (`sni-spoofing-yandex-26-4`), no FPTN server returned a ServerHello, under
+  both the old script and the driver. With `obfuscation` the driver connected
+  in 6 s and exited in France. `bypass` is an input, `obfuscation` by
+  default.
+
 ## Tests
 
 - Manifest validation: every field, unknown fields refused, placeholders

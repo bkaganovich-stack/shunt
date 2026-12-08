@@ -32,25 +32,25 @@ install -m 644 "$ROOT"/src/web/*.py            "$P/opt/shunt/web/"
 chmod 755 "$P/opt/shunt/web/main.py"
 cp -r "$ROOT"/src/web/static/.                 "$P/opt/shunt/web/static/"
 # These carry a shebang and are meant to be runnable, so they get exec bits.
-install -m 755 "$ROOT"/src/doh_proxy.py "$ROOT"/src/doh_proxy_ns.py "$P/opt/shunt/"
+install -m 755 "$ROOT"/src/doh_proxy.py "$P/opt/shunt/"
 for f in "$ROOT"/src/scripts/*; do
     # Test runs may leave __pycache__; only source files belong in this step.
     [ -f "$f" ] || continue
     install -m 755 "$f" "$P/opt/shunt/scripts/"
 done
-# The FPTN egress script drops privileges and edits a network namespace; it is
+# The driver runner builds network namespaces and writes units; it is
 # root-only on the live system and stays that way in the package.
-chmod 750 "$P/opt/shunt/scripts/fptn-egress.sh" "$P/opt/shunt/scripts/egress-netns.sh" \
-          "$P/opt/shunt/scripts/egress_run.py"
+chmod 750 "$P/opt/shunt/scripts/egress_run.py"
 # Egress drivers (egress_run.py): manifests and READMEs are data; an adapter
-# is the one executable file a driver may carry.
+# and a client wrapper (FPTN's, which hands the client its token) are the
+# executable files a driver may carry.
 for d in "$ROOT"/drivers/*/; do
     id=$(basename "$d")
     install -d -m 755 "$P/opt/shunt/drivers/$id"
     for f in "$d"*; do
         [ -f "$f" ] || continue
         case "$(basename "$f")" in
-            adapter) install -m 755 "$f" "$P/opt/shunt/drivers/$id/" ;;
+            adapter|client) install -m 755 "$f" "$P/opt/shunt/drivers/$id/" ;;
             *)       install -m 644 "$f" "$P/opt/shunt/drivers/$id/" ;;
         esac
     done

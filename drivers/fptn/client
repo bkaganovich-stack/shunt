@@ -1,0 +1,35 @@
+#!/bin/sh
+# FPTN's client, run by shunt-driver-client@fptn inside the namespace.
+#
+# fptn-client-cli takes its token only on the command line, so this reads it
+# from the unit's credentials ($1, systemd's $CREDENTIALS_DIRECTORY) at the
+# last moment. The way out is the namespace's default route as the runner
+# built it (the veth to the host); the client adds its own route to the
+# server through it and then takes the default through fptn0.
+#
+# It runs as root because the client refuses anything else, but with only
+# CAP_NET_ADMIN and a read-only system (driver.json, client.root): its
+# attempts to rewrite /etc/resolv.conf fail and change nothing; the bridge
+# resolves through the tunnel (172.20.0.1) and the client needs no resolver,
+# every server in the token being an address.
+set -eu
+cred=$1
+route=$(ip -4 route show default)
+dev=$(echo "$route" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
+gw=$(echo "$route" | awk '{for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit }}')
+[ -n "$dev" ] && [ -n "$gw" ] || { echo "no default route through the veth" >&2; exit 1; }
+input() {
+    python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")' "$cred/inputs" "$1"
+}
+server=$(input server)
+bypass=$(input bypass)
+exec /usr/bin/fptn-client-cli \
+    --access-token "$(cat "$cred/token")" \
+    --out-network-interface "$dev" \
+    --gateway-ip "$gw" \
+    --tun-interface-name fptn0 \
+    --tun-interface-ip 10.77.0.1 \
+    --preferred-server "$server" \
+    --bypass-method "${bypass:-obfuscation}" \
+    --enable-ad-block false \
+    --blacklist-domains ""
