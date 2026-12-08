@@ -378,8 +378,27 @@ probes again, going back by itself if an egress that answered stops answering;
   `/run/shunt-egress/<id>/facts` (`StandardOutput=truncate:`); its stdin is
   the plain inputs as JSON.
 - Port drivers are validated and their `peers` opened in the host's
-  fail-closed rules, but the host's bridge does not yet carry their inbound:
-  that, with WARP's balancer, is step 3.
+  fail-closed rules. Step 2 added their inbound on the host's bridge for a
+  port with a `via` (TrustTunnel's WARP port, `warptt`); WARP's balancer
+  with fallback on AmneziaWG is step 3.
+
+### Corrections from step 2 (TrustTunnel)
+
+- `inputs[].file`: the stored file's name when it is not the key
+  (`endpoint.toml`, as the interface has always written it). On a plain
+  input it names a file an older Shunt kept the value in (TrustTunnel's
+  `upstream`), read after the settings and before the default.
+- `adapter.when`: `before` the client (default) or `after` it is ready.
+  Step 1 tied the order to `in_namespace`, but TrustTunnel's adapter needs
+  the namespace's network (to resolve the endpoint over DoH: the namespace
+  has no resolver, and plain port 53 is caught by the house's interception)
+  and must still run before the client.
+- `port.via`: where a port leads (`{"socks": "10.99.0.2:40001"}`); on a
+  `socks` host the bridge dials it through the client.
+- Migration of an egress is in `postinst` (`MIGRATED`): the old
+  `shunt-egress@` unit is disabled and stopped, the driver unit takes over
+  its enabled and running state; `shunt-driver@` has `Conflicts=` with the
+  old instance so the two never build the same namespace at once.
 
 ## Tests
 

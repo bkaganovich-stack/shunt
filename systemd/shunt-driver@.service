@@ -3,6 +3,9 @@ Description=Shunt — %i egress driver (namespace, client, bridge)
 After=network-online.target shunt.service
 Wants=network-online.target
 ConditionPathExists=/opt/shunt/drivers/%i/driver.json
+# An egress that moved to a driver must never run twice: the old template
+# builds the same namespace under the same name.
+Conflicts=shunt-egress@%i.service
 
 [Service]
 Type=simple

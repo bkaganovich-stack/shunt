@@ -1,0 +1,9 @@
+{
+  "id": "warptt",
+  "label": "Cloudflare WARP через TrustTunnel (запасной путь)",
+  "kind": "port",
+  "contract": 1,
+  "internal": true,
+  "port": {"host": "trusttunnel", "port": 1086, "sniff": true,
+           "via": {"socks": "10.99.0.2:40001"}}
+}

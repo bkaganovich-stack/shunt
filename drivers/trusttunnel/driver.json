@@ -1,0 +1,24 @@
+{
+  "id": "trusttunnel",
+  "label": "TrustTunnel (свой каскад)",
+  "kind": "socks",
+  "contract": 1,
+  "client": {
+    "exec": ["{bin}/trusttunnel_client", "--config", "{run}/client.toml"],
+    "ready": {"listen": "127.0.0.1:1085", "timeout": 30}
+  },
+  "adapter": {
+    "exec": ["{driver}/adapter", "{bin}", "{cred}", "{run}"],
+    "in_namespace": true,
+    "when": "before"
+  },
+  "endpoints": "adapter",
+  "inputs": [
+    {"key": "endpoint", "file": "endpoint.toml", "type": "file", "secret": true, "required": true,
+     "label": "Выгрузка сервера (trusttunnel_endpoint ... -f toml)"},
+    {"key": "protocol", "type": "choice", "choices": ["http3", "http2"], "default": "http3",
+     "file": "upstream", "label": "Протокол"},
+    {"key": "anti_dpi", "type": "bool", "label": "Anti-DPI"}
+  ],
+  "health": {"extra": null}
+}

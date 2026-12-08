@@ -152,13 +152,17 @@ def validate(m) -> list[str]:
         p = m.get("port")
         if p is None:
             errs.append("driver.port: required for a port driver")
-        elif _obj(p, ("host", "port", "peers", "sniff"), "port", errs):
+        elif _obj(p, ("host", "port", "peers", "sniff", "via"), "port", errs):
             if not (isinstance(p.get("host"), str) and ID_RE.match(p["host"])):
                 errs.append("port.host: the id of the driver whose bridge carries it")
             if not (isinstance(p.get("port"), int) and 0 < p["port"] < 65536):
                 errs.append("port.port: 1-65535")
             if "sniff" in p and not isinstance(p["sniff"], bool):
                 errs.append("port.sniff: true or false")
+            v = p.get("via")
+            if v is not None and _obj(v, ("socks",), "port.via", errs):
+                if not _hostport(v.get("socks")):
+                    errs.append("port.via.socks: address:port")
             for i, peer in enumerate(p.get("peers", [])):
                 w = "port.peers[%d]" % i
                 if _obj(peer, ("driver", "port"), w, errs):
@@ -212,11 +216,14 @@ def validate(m) -> list[str]:
                   (isinstance(ep, list) and ep and all(_ipv4(e) for e in ep))):
             errs.append("driver.endpoints: \"adapter\", \"any\" or a list of IPv4 addresses")
         a = m.get("adapter")
-        if a is not None and _obj(a, ("exec", "in_namespace", "capabilities"), "adapter", errs):
+        if a is not None and _obj(a, ("exec", "in_namespace", "when", "capabilities"),
+                                  "adapter", errs):
             if "exec" in a:
                 _argv(a["exec"], "adapter.exec", errs)
             if "in_namespace" in a and not isinstance(a["in_namespace"], bool):
                 errs.append("adapter.in_namespace: true or false")
+            if a.get("when", "before") not in ("before", "after"):
+                errs.append("adapter.when: before (the client) or after (it is ready)")
             if "capabilities" in a:
                 _caps(a["capabilities"], "adapter.capabilities", errs)
                 if a["capabilities"] and not a.get("in_namespace"):
@@ -238,7 +245,7 @@ def validate(m) -> list[str]:
     for i, inp in enumerate(inputs):
         w = "inputs[%d]" % i
         if not _obj(inp, ("key", "type", "label", "secret", "required", "default",
-                          "min", "max", "choices"), w, errs):
+                          "min", "max", "choices", "file"), w, errs):
             continue
         key = inp.get("key")
         if not (isinstance(key, str) and KEY_RE.match(key)) or key == "inputs":
@@ -260,6 +267,9 @@ def validate(m) -> list[str]:
             errs.append("%s.choices: required for a choice" % w)
         if "choices" in inp and t != "choice":
             errs.append("%s.choices: only for a choice" % w)
+        if "file" in inp:
+            if not (isinstance(inp["file"], str) and re.match(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$", inp["file"])):
+                errs.append("%s.file: a plain file name" % w)
 
     h = m.get("health")
     if h is not None and _obj(h, ("extra",), "health", errs):
@@ -561,11 +571,26 @@ def expand(e: Egress, argv: list[str]) -> str:
     return " ".join(words)
 
 
+def _plain_from_file(path: Path, inp: dict):
+    try:
+        v = path.read_text().strip()
+    except OSError:
+        return None
+    t = inp["type"]
+    if t == "choice":
+        return v if v in inp["choices"] else None
+    if t == "int":
+        return int(v) if re.fullmatch(r"-?\d+", v) else None
+    if t == "bool":
+        return {"true": True, "false": False, "1": True, "0": False}.get(v.lower())
+    return v or None
+
+
 def inputs_of(e: Egress) -> tuple[dict, list[tuple[str, Path]]]:
     """
     (plain inputs with defaults, [(credential name, file)]). Files and secret
-    values live root-only in /opt/shunt/config/egress/<id>/<key>, as awg.conf
-    does today; the rest in settings.json under egresses.<id>.params.
+    values live root-only in /opt/shunt/config/egress/<id>/<file or key>, as
+    awg.conf does today; the rest in settings.json under egresses.<id>.params.
     """
     try:
         params = json.loads((CFG / "settings.json").read_text()).get(
@@ -576,13 +601,17 @@ def inputs_of(e: Egress) -> tuple[dict, list[tuple[str, Path]]]:
     for inp in e.m.get("inputs", []):
         k = inp["key"]
         if inp["type"] == "file" or inp.get("secret"):
-            f = CFG / "egress" / e.id / k
+            f = CFG / "egress" / e.id / inp.get("file", k)
             if f.is_file():
                 files.append((k, f))
             elif inp.get("required"):
                 raise RuntimeError("%s: required input %s is missing (%s)" % (e.id, k, f))
         elif k in params:
             plain[k] = params[k]
+        elif "file" in inp and _plain_from_file(CFG / "egress" / e.id / inp["file"], inp) is not None:
+            # A value an older Shunt kept in a file of its own (TrustTunnel's
+            # "upstream"), used until the settings say otherwise.
+            plain[k] = _plain_from_file(CFG / "egress" / e.id / inp["file"], inp)
         elif "default" in inp:
             plain[k] = inp["default"]
         elif inp.get("required"):
@@ -628,8 +657,12 @@ def write_dropins(e: Egress, files) -> None:
         (d / "50-driver.conf").write_text(text)
 
 
-def bridge_config(e: Egress, facts: dict) -> dict:
-    """xray on the veth address: the one way in, the same for every kind."""
+def bridge_config(e: Egress, facts: dict, drivers: list[dict] = ()) -> dict:
+    """
+    xray on the veth address: the one way in, the same for every kind, plus
+    an inbound for each port driver this bridge hosts (TrustTunnel's WARP
+    port: the relay in Miami, reached through this tunnel).
+    """
     m, s = e.m, e.slot
     inbound = {"tag": "socks-in", "listen": s.ns, "port": s.port, "protocol": "socks",
                "settings": {"auth": "noauth", "udp": True}}
@@ -643,6 +676,29 @@ def bridge_config(e: Egress, facts: dict) -> dict:
         cfg["dns"] = {"servers": [dns]}
         cfg["outbounds"] = [{"protocol": "freedom", "tag": "out",
                              "streamSettings": {"sockopt": {"domainStrategy": "UseIP"}}}]
+    rules = []
+    for d in drivers:
+        p = d.get("port") if d.get("kind") == "port" else None
+        if not p or p.get("host") != e.id or not p.get("via"):
+            continue
+        tag = d["id"]
+        inb = {"tag": tag + "-in", "listen": s.ns, "port": p["port"], "protocol": "socks",
+               "settings": {"auth": "noauth", "udp": False}}
+        if p.get("sniff"):
+            # The site's name, not the address dialled, goes on: WARP resolves
+            # it itself and leaves over IPv6 (egress-netns.sh, 2026-10-20).
+            inb["sniffing"] = {"enabled": True, "destOverride": ["http", "tls"], "routeOnly": False}
+        host, _, port = p["via"]["socks"].rpartition(":")
+        out = {"protocol": "socks", "tag": tag,
+               "settings": {"servers": [{"address": host, "port": int(port)}]}}
+        if m["kind"] == "socks":
+            # The relay is reachable only through the tunnel, i.e. the client.
+            out["streamSettings"] = {"sockopt": {"dialerProxy": "out"}}
+        cfg["inbounds"].append(inb)
+        cfg["outbounds"].append(out)
+        rules.append({"type": "field", "inboundTag": [tag + "-in"], "outboundTag": tag})
+    if rules:
+        cfg["routing"] = {"rules": rules}
     return cfg
 
 
@@ -732,7 +788,7 @@ def setup(e: Egress, drivers: list[dict]) -> None:
     e.sys.run("systemctl", "daemon-reload")
 
 
-def supervise(e: Egress, poll: float = 3.0, forever: bool = True) -> int:
+def supervise(e: Egress, drivers: list[dict] = (), poll: float = 3.0, forever: bool = True) -> int:
     """
     Bring the parts up in order, then watch them. Returning is the egress
     dying: the unit fails, its BindsTo= parts stop with it, and systemd
@@ -740,7 +796,7 @@ def supervise(e: Egress, poll: float = 3.0, forever: bool = True) -> int:
     """
     m = e.m
     a = m.get("adapter")
-    if a is not None and not a.get("in_namespace"):
+    if a is not None and a.get("when", "before") == "before":
         if not e.sys.ok("systemctl", "start", e.sub("adapter")):
             print("adapter failed", file=sys.stderr)
             return 1
@@ -749,7 +805,7 @@ def supervise(e: Egress, poll: float = 3.0, forever: bool = True) -> int:
     if not wait_for(e, lambda: ready(e), timeout):
         print("client not ready after %d s" % timeout, file=sys.stderr)
         return 1
-    if a is not None and a.get("in_namespace"):
+    if a is not None and a.get("when") == "after":
         if not e.sys.ok("systemctl", "start", e.sub("adapter")):
             print("adapter failed", file=sys.stderr)
             return 1
@@ -761,7 +817,7 @@ def supervise(e: Egress, poll: float = 3.0, forever: bool = True) -> int:
         for cmd in routes(e, facts):
             e.sys.run(*cmd)
     cfg = e.run_dir / "bridge.json"
-    cfg.write_text(json.dumps(bridge_config(e, facts), indent=1))
+    cfg.write_text(json.dumps(bridge_config(e, facts, drivers), indent=1))
     os.chmod(cfg, 0o644)
     e.sys.run("systemctl", "start", "--no-block", e.sub("bridge"))
     addr = "%s:%d" % (e.slot.ns, e.slot.port)
@@ -839,7 +895,7 @@ def main(argv: list[str]) -> int:
         if action == "setup":
             setup(e, installed())
         elif action == "supervise":
-            return supervise(e)
+            return supervise(e, installed())
         elif action == "teardown":
             teardown(e)
         else:

@@ -47,7 +47,18 @@ probe() {   # prints "name=ok|down" for every egress
 
 kept() { ls "$KEEP"/shunt_*_all.deb 2>/dev/null | head -1; }
 
+# The egresses a beta runs as drivers, so the release's own units can take
+# them back: "<id>" for each shunt-driver@<id> that was enabled or running.
 stop_drivers() {
+    MOVED=""
+    for u in $(systemctl list-units --all --plain --no-legend 'shunt-driver@*' 2>/dev/null | awk '{print $1}') \
+             $(systemctl list-unit-files --plain --no-legend 'shunt-driver@*' 2>/dev/null | awk '$2=="enabled"{print $1}'); do
+        id=${u#shunt-driver@}; id=${id%.service}
+        if systemctl is-enabled --quiet "$u" 2>/dev/null || systemctl is-active --quiet "$u" 2>/dev/null; then
+            [ "$id" = selftest ] || case " $MOVED " in *" $id "*) ;; *) MOVED="$MOVED $id" ;; esac
+        fi
+        systemctl disable --now "$u" >/dev/null 2>&1 || true
+    done
     for u in $(systemctl list-units --all --plain --no-legend 'shunt-driver*' 2>/dev/null | awk '{print $1}'); do
         systemctl stop "$u" >/dev/null 2>&1 || true
     done
@@ -61,6 +72,14 @@ to_release() {
     echo "== back to $(basename "$deb")"
     stop_drivers
     DEBIAN_FRONTEND=noninteractive apt-get -y -q install --allow-downgrades "$deb" >/dev/null || return 1
+    # The release's postinst restarts only what runs, and its unit for a
+    # moved egress does not run yet: bring each back under its old unit.
+    for id in $MOVED; do
+        if [ -f "/lib/systemd/system/shunt-egress@.service" ]; then
+            systemctl enable --now "shunt-egress@$id.service" >/dev/null 2>&1 || true
+            echo "back on shunt-egress@$id"
+        fi
+    done
     echo "installed: $(dpkg-query -W -f '${Version}' shunt)"
     echo "config snapshots (not restored): $(ls -t "$KEEP"/config-*.tgz 2>/dev/null | head -1)"
 }
