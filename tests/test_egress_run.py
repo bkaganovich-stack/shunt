@@ -557,7 +557,7 @@ class TestTrustTunnelDriver:
         old = legacy_bridge("run_trusttunnel", "192.168.244.10", "1084")
         # Tags are names; what must match is every listener, every road and
         # which listener takes which road.
-        ren = {"warptt-in": "warp-in", "warptt": "warp"}
+        ren = {"warptt-in": "warp-in", "warptt-via": "warp"}
         ours = json.loads(json.dumps(ours), object_hook=lambda d: {
             k: (ren.get(v, v) if k in ("tag", "outboundTag") else
                 [ren.get(x, x) for x in v] if k == "inboundTag" else v) for k, v in d.items()})
@@ -739,9 +739,9 @@ class TestMigration:
     def test_driver_enablement_is_never_forced(self):
         assert "$DRIVERS" not in self.post
 
-    def test_trusttunnel_is_migrated_not_restarted_under_the_old_unit(self):
-        assert 'MIGRATED="trusttunnel"' in self.post
-        assert re.search(r"for n in amnezia; do", self.post)
+    def test_drivers_are_migrated_not_restarted_under_the_old_unit(self):
+        assert 'MIGRATED="trusttunnel amnezia"' in self.post
+        assert 'EGRESSES=""' in self.post
 
     def test_old_unit_goes_before_new_one_starts(self):
         i = self.post.index('systemctl disable --now "$old"')
@@ -752,3 +752,163 @@ class TestMigration:
     def test_rollback_brings_the_old_unit_back(self):
         ch = (ROOT / "tools/channel.sh").read_text()
         assert 'systemctl enable --now "shunt-egress@$id.service"' in ch
+
+
+# ── step 3: AmneziaWG and WARP as drivers ───────────────────────────────────
+
+class TestAmneziaDriver:
+    def bridge(self, env):
+        drivers = [shipped(x) for x in ("amnezia", "warp", "trusttunnel", "warptt", "selftest")]
+        e = er.Egress(drivers[0], er.slot("amnezia"), FakeSystem())
+        return er.bridge_config(e, {"DNS": "10.99.0.2"}, drivers)
+
+    def test_its_bridge_is_the_one_egress_netns_writes(self, env):
+        ren = {"warp-via": "relay-awg", "warp-fallback": "relay-tt"}
+
+        def norm(d):
+            out = {}
+            for k, v in d.items():
+                if k in ("tag", "outboundTag", "fallbackTag"):
+                    v = ren.get(v, v)
+                elif k in ("inboundTag", "selector", "subjectSelector"):
+                    v = [ren.get(x, x) for x in v]
+                out[k] = v
+            return out
+        ours = json.loads(json.dumps(self.bridge(env)), object_hook=norm)
+        assert ours == legacy_bridge("run_amnezia", "192.168.244.6", "1083")
+
+    def test_warp_falls_back_through_trusttunnels_port(self, env):
+        cfg = self.bridge(env)
+        fb = [o for o in cfg["outbounds"] if o["tag"] == "warp-fallback"][0]
+        assert fb["settings"]["servers"] == [{"address": "192.168.244.10", "port": 1086}]
+        assert cfg["routing"]["balancers"] == [{"tag": "warp", "selector": ["warp-via"],
+                                                "fallbackTag": "warp-fallback"}]
+
+    def test_fail_closed_lets_exactly_the_fallback_through(self, env):
+        drivers = [shipped(x) for x in ("amnezia", "warp", "trusttunnel", "warptt")]
+        e = er.Egress(drivers[0], er.slot("amnezia"), FakeSystem())
+        rules = output_rules(er.plumbing(e, "enp1s0", er.peers_of(e, drivers)))
+        pkt = lambda dst, port: {"dev": "vd1n", "dst": dst, "state": "NEW", "proto": "tcp",
+                                 "dport": port, "uid": 65534, "dir": "ORIGINAL"}
+        assert _verdict(rules, pkt("192.168.244.10", 1086)) == "ACCEPT"
+        assert _verdict(rules, pkt("192.168.244.10", 1084)) == "REJECT"
+        assert _verdict(rules, pkt("192.168.244.5", 22)) == "REJECT"
+
+    def test_same_commands_as_egress_netns_with_the_shipped_drivers(self, env, tmp_path):
+        drivers = [shipped(x) for x in ("amnezia", "warp", "trusttunnel", "warptt")]
+        e = er.Egress(drivers[0], er.slot("amnezia"), FakeSystem())
+        ours = er.plumbing(e, "enp1s0", er.peers_of(e, drivers))
+        ours = [tuple({"vd1": "veg-am", "vd1n": "veg-am-ns"}.get(a, a) for a in c) for c in ours]
+        assert ours == legacy_setup(tmp_path, "amnezia")
+
+    def test_client_unit_gets_env_runtime_dir_caps_and_tun(self, env):
+        e = er.Egress(shipped("amnezia"), er.slot("amnezia"), FakeSystem())
+        d = er.dropins(e, [("conf", Path("/opt/shunt/config/egress/amnezia/awg.conf"))])
+        client, adapter = d["shunt-driver-client@amnezia.service"], d["shunt-driver-adapter@amnezia.service"]
+        assert 'Environment="WG_PROCESS_FOREGROUND=1"' in client
+        assert "RuntimeDirectory=amneziawg" in client and "RuntimeDirectory=amneziawg" in adapter
+        assert "AmbientCapabilities=CAP_NET_ADMIN" in client and "DeviceAllow=/dev/net/tun rw" in client
+        assert "LoadCredential=conf:/opt/shunt/config/egress/amnezia/awg.conf" in adapter
+        assert "NetworkNamespacePath=/run/netns/amnezia" in adapter
+
+    def test_adapter_after_ready_then_routes_then_bridge(self, env):
+        m = shipped("amnezia")
+        e = er.Egress(m, er.slot("amnezia"), FakeSystem(listening=["192.168.244.6:1083"]))
+        (env / "run" / "amnezia").mkdir()
+        (env / "run" / "amnezia" / "facts").write_text(
+            "ADDRESS=10.8.0.10/32\nMTU=1380\nDNS=10.99.0.2\nENDPOINTS=203.0.113.52\n")
+        assert er.supervise(e, [m], forever=False) == 0
+        calls = e.sys.calls
+        i_client = calls.index(("systemctl", "start", "--no-block", "shunt-driver-client@amnezia.service"))
+        i_adapter = calls.index(("systemctl", "start", "shunt-driver-adapter@amnezia.service"))
+        i_route = calls.index(("ip", "-n", "amnezia", "route", "replace", "default", "dev", "awg0"))
+        i_bridge = calls.index(("systemctl", "start", "--no-block", "shunt-driver-bridge@amnezia.service"))
+        assert i_client < i_adapter < i_route < i_bridge
+        assert ("ip", "-n", "amnezia", "route", "add", "203.0.113.52/32", "via", "192.168.244.5") in calls
+
+    def test_stale_root_runtime_dir_is_cleared_at_setup(self, env, monkeypatch):
+        monkeypatch.setattr(er, "RUNTIME", env / "rt")
+        (env / "rt" / "amneziawg").mkdir(parents=True)
+        d = env / "config" / "egress" / "amnezia"
+        d.mkdir(parents=True)
+        (d / "awg.conf").write_text("x")
+        e = er.Egress(shipped("amnezia"), er.slot("amnezia"), FakeSystem())
+        er.setup(e, [])
+        assert ("rm", "-rf", str(env / "rt" / "amneziawg")) in e.sys.calls
+
+    def test_inputs_pass_mtu_and_i1_through(self, env):
+        e = er.Egress(shipped("amnezia"), er.slot("amnezia"), FakeSystem())
+        d = env / "config" / "egress" / "amnezia"
+        d.mkdir(parents=True)
+        (d / "awg.conf").write_text("x")
+        i1 = {"enabled": True, "value": "<b 0x01><r 8>"}
+        (env / "config" / "settings.json").write_text(
+            json.dumps({"egresses": {"amnezia": {"params": {"mtu": 1360, "i1": i1}}}}))
+        plain, files = er.inputs_of(e)
+        assert plain == {"mtu": 1360, "i1": i1} and files == [("conf", d / "awg.conf")]
+
+    def test_rest_of_shunt_points_at_the_driver(self):
+        sys.path.insert(0, str(ROOT / "src" / "web"))
+        sys.path.insert(0, str(ROOT / "src" / "scripts"))
+        import egresses
+        import health_monitor
+        assert egresses.CATALOG["amnezia"]["unit"] == "shunt-driver@amnezia.service"
+        assert (egresses.CATALOG["amnezia"]["host"], egresses.CATALOG["amnezia"]["port"]) == \
+            ("192.168.244.6", 1083)
+        assert (egresses.CATALOG["warp"]["host"], egresses.CATALOG["warp"]["port"]) == ("192.168.244.6", 1086)
+        assert health_monitor.AWG_UNIT == "shunt-driver@amnezia"
+        assert health_monitor.AWG[:4] == ["ip", "netns", "exec", "amnezia"]
+        assert '"amnezia": "vd1", "warp": "vd1"' in (ROOT / "src/web/main.py").read_text()
+        assert 'MIGRATED="trusttunnel amnezia"' in (ROOT / "packaging/templates/postinst").read_text()
+
+
+class TestAmneziaAdapter:
+    def run(self, tmp_path, awg_rc=0):
+        from test_egress_config import AWG
+        bin_ = tmp_path / "bin"
+        bin_.mkdir()
+        log = tmp_path / "awg.log"
+        (bin_ / "awg").write_text('#!/bin/sh\necho "$@" > "%s"\ncp "$3" "%s.conf"\nexit %d\n'
+                                  % (log, log, awg_rc))
+        (bin_ / "awg").chmod(0o755)
+        (tmp_path / "cred").mkdir()
+        (tmp_path / "cred" / "conf").write_text(AWG)
+        run = tmp_path / "run"
+        run.mkdir()
+        adapter = tmp_path / "adapter"
+        adapter.write_text((SHIPPED / "amnezia" / "adapter").read_text().replace(
+            '"/opt/shunt/scripts"', repr(str(ROOT / "src" / "scripts"))))
+        p = subprocess.run([sys.executable, "-I", str(adapter), str(bin_), str(tmp_path / "cred"), str(run)],
+                           input=json.dumps({"mtu": 1360}), capture_output=True, text=True, timeout=30)
+        return p, run, log
+
+    def test_setconf_then_the_key_is_gone(self, tmp_path):
+        p, run, log = self.run(tmp_path)
+        assert p.returncode == 0, p.stderr
+        assert log.read_text().split()[:2] == ["setconf", "awg0"]
+        handed = (tmp_path / "awg.log.conf").read_text()
+        assert "PrivateKey" in handed and "Address" not in handed and "MTU" not in handed
+        assert not (run / "setconf.conf").exists()
+        facts = er.parse_facts(p.stdout)
+        assert facts == {"ADDRESS": "10.8.0.10/32", "MTU": "1360", "DNS": "10.99.0.2",
+                         "ENDPOINTS": "203.0.113.52"}
+
+    def test_setconf_failure_is_one_line_and_the_key_still_goes(self, tmp_path):
+        p, run, _ = self.run(tmp_path, awg_rc=1)
+        assert p.returncode == 1 and "awg setconf" in p.stderr and "Traceback" not in p.stderr
+        assert not (run / "setconf.conf").exists()
+
+
+class TestContractStep3:
+    def test_fallback_needs_via(self):
+        m = copy.deepcopy(WARP)
+        m["port"]["fallback"] = {"driver": "trusttunnel", "port": 1086}
+        assert any("only a port with a via" in x for x in er.validate(m))
+
+    def test_env_names(self):
+        m = copy.deepcopy(TT)
+        m["client"]["env"] = {"bad name": "x"}
+        assert any("client.env" in x for x in er.validate(m))
+
+    def test_runtime_dirs_are_plain_names(self):
+        assert any("runtime_dirs" in x for x in er.validate(dict(TT, runtime_dirs=["../etc"])))

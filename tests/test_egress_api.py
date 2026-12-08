@@ -51,7 +51,7 @@ def test_enabling_a_cascade_egress_starts_its_unit(api):
     r = client.put("/api/egresses", json={"enabled": {"amnezia": True}})
     assert r.status_code == 200, r.text
     assert state["egresses"]["amnezia"]["enabled"]
-    assert ["systemctl", "enable", "--now", "shunt-egress@amnezia.service"] in runs
+    assert ["systemctl", "enable", "--now", "shunt-driver@amnezia.service"] in runs
     assert applied == []          # still a reserve: nothing re-routed
 
 
@@ -117,7 +117,7 @@ def test_config_is_saved_private_with_the_previous_one_kept(api, cfgdir):
     assert f.read_text() == AWG_OK and stat.S_IMODE(os.stat(f).st_mode) == 0o600
     assert (cfgdir / "amnezia" / "awg.conf.prev").read_text() == "old\n"
     assert stat.S_IMODE(os.stat(cfgdir / "amnezia").st_mode) == 0o700
-    assert ["systemctl", "restart", "shunt-egress@amnezia.service"] in runs
+    assert ["systemctl", "restart", "shunt-driver@amnezia.service"] in runs
     assert "PrivateKey" not in r.text
 
 
@@ -188,7 +188,7 @@ def test_params_are_validated_saved_apart_and_reconnect(api):
     r = client.put("/api/egresses/amnezia/params", json=body)
     assert r.status_code == 200, r.text
     assert state["egresses"]["amnezia"]["params"] == body["params"]
-    assert ["systemctl", "restart", "shunt-egress@amnezia.service"] in runs
+    assert ["systemctl", "restart", "shunt-driver@amnezia.service"] in runs
     assert client.put("/api/egresses/amnezia/params", json={"params": {"mtu": 900}}).status_code == 400
     assert client.put("/api/egresses/adguard/params", json={"params": {}}).status_code == 400
     row = next(e for e in client.get("/api/egresses").json()["egresses"] if e["id"] == "amnezia")

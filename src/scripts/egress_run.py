@@ -25,7 +25,7 @@ capabilities, the credentials) is a drop-in this runner writes at setup into
 /run/systemd/system, so it never outlives a reboot or a driver's removal.
 
 The unit names are shunt-driver*, not the plan's shunt-egress*: shunt-egress@
-is still egress-netns.sh's template while AmneziaWG and TrustTunnel run on it.
+was egress-netns.sh's template while AmneziaWG and TrustTunnel ran on it.
 """
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ UNITS = Path(os.environ.get("SHUNT_UNIT_RUNTIME", "/run/systemd/system"))
 BIN = "/opt/shunt/egress/bin"
 XRAY = "/opt/shunt/bin/xray"
 CLIENT_RUN = "/run/shunt-driver"      # RuntimeDirectory= of adapter and client
+RUNTIME = Path(os.environ.get("SHUNT_RUNTIME", "/run"))
 
 CONTRACT = 1
 KINDS = ("tun", "socks", "port")
@@ -62,7 +63,9 @@ BRIDGE_UID = 65534                    # nobody; the fail-closed rule matches it
 CAPS = ("CAP_NET_ADMIN", "CAP_NET_RAW", "CAP_NET_BIND_SERVICE")
 DEVICES = ("/dev/net/tun",)
 PLACEHOLDERS = ("bin", "cred", "run", "driver")
-INPUT_TYPES = ("text", "password", "int", "bool", "choice", "file")
+# json: a structured value the driver's own form edits (AmneziaWG's I1,
+# {"enabled", "value"}); the runner passes it through as stored.
+INPUT_TYPES = ("text", "password", "int", "bool", "choice", "file", "json")
 SOURCE_KINDS = ("github", "apt", "user")
 ID_RE = re.compile(r"^[a-z][a-z0-9]{1,19}$")
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -124,7 +127,7 @@ def validate(m) -> list[str]:
     """Every problem with a manifest, in words; empty if it is sound."""
     errs: list[str] = []
     top = ("id", "label", "kind", "contract", "client", "routing", "endpoints",
-           "inputs", "health", "component", "adapter", "dns", "port", "internal")
+           "inputs", "health", "component", "adapter", "dns", "port", "internal", "runtime_dirs")
     if not _obj(m, top, "driver", errs):
         return errs
     for k in ("id", "label", "kind", "contract"):
@@ -152,7 +155,7 @@ def validate(m) -> list[str]:
         p = m.get("port")
         if p is None:
             errs.append("driver.port: required for a port driver")
-        elif _obj(p, ("host", "port", "peers", "sniff", "via"), "port", errs):
+        elif _obj(p, ("host", "port", "peers", "sniff", "via", "fallback"), "port", errs):
             if not (isinstance(p.get("host"), str) and ID_RE.match(p["host"])):
                 errs.append("port.host: the id of the driver whose bridge carries it")
             if not (isinstance(p.get("port"), int) and 0 < p["port"] < 65536):
@@ -163,6 +166,15 @@ def validate(m) -> list[str]:
             if v is not None and _obj(v, ("socks",), "port.via", errs):
                 if not _hostport(v.get("socks")):
                     errs.append("port.via.socks: address:port")
+            fb = p.get("fallback")
+            if fb is not None:
+                if v is None:
+                    errs.append("port.fallback: only a port with a via falls back")
+                if _obj(fb, ("driver", "port"), "port.fallback", errs):
+                    if not (isinstance(fb.get("driver"), str) and ID_RE.match(fb["driver"])):
+                        errs.append("port.fallback.driver: a driver id")
+                    if not (isinstance(fb.get("port"), int) and 0 < fb["port"] < 65536):
+                        errs.append("port.fallback.port: 1-65535")
             for i, peer in enumerate(p.get("peers", [])):
                 w = "port.peers[%d]" % i
                 if _obj(peer, ("driver", "port"), w, errs):
@@ -176,8 +188,13 @@ def validate(m) -> list[str]:
         c = m.get("client")
         if c is None:
             errs.append("driver.client: required")
-        elif _obj(c, ("exec", "ready", "capabilities", "devices"), "client", errs):
+        elif _obj(c, ("exec", "env", "ready", "capabilities", "devices"), "client", errs):
             _argv(c.get("exec"), "client.exec", errs)
+            env = c.get("env", {})
+            if not (isinstance(env, dict) and all(
+                    isinstance(k, str) and re.match(r"^[A-Z_][A-Z0-9_]*$", k) and isinstance(v, str)
+                    and "\n" not in v for k, v in env.items())):
+                errs.append("client.env: NAME: \"value\" pairs")
             r = c.get("ready")
             if r is None:
                 errs.append("client.ready: required")
@@ -236,6 +253,13 @@ def validate(m) -> list[str]:
                 errs.append("dns.client: host-doh or none")
             if "bridge" in d and not _ipv4(d["bridge"]):
                 errs.append("dns.bridge: an IPv4 address")
+
+    rd = m.get("runtime_dirs", [])
+    if not (isinstance(rd, list) and all(isinstance(x, str) and re.match(r"^[a-z][a-z0-9_-]{0,31}$", x)
+                                         for x in rd)):
+        errs.append("driver.runtime_dirs: plain directory names under /run")
+    elif rd and kind == "port":
+        errs.append("driver.runtime_dirs: a port driver runs nothing")
 
     seen = set()
     inputs = m.get("inputs", [])
@@ -478,9 +502,9 @@ def peers_of(e: Egress, drivers: list[dict]) -> list[tuple[str, int]]:
         p = d.get("port") if d.get("kind") == "port" else None
         if not p or p.get("host") != e.id:
             continue
-        for peer in p.get("peers", []):
+        for peer in p.get("peers", []) + ([p["fallback"]] if p.get("fallback") else []):
             s = slot(peer["driver"], allocate=False)
-            if s:
+            if s and (s.ns, peer["port"]) not in out:
                 out.append((s.ns, peer["port"]))
     return out
 
@@ -622,6 +646,9 @@ def inputs_of(e: Egress) -> tuple[dict, list[tuple[str, Path]]]:
 def dropins(e: Egress, files: list[tuple[str, Path]]) -> dict[str, str]:
     """{unit name: drop-in text} for the units whose content is per driver."""
     m, rd = e.m, e.run_dir
+    # Extra runtime directories the client and its adapter share (AmneziaWG's
+    # UAPI socket in /run/amneziawg), each the unit user's own.
+    runtime = ["RuntimeDirectory=%s" % x for x in m.get("runtime_dirs", [])]
     creds = ["LoadCredential=inputs:%s/inputs.json" % rd]
     creds += ["LoadCredential=%s:%s" % (k, f) for k, f in files]
     out = {}
@@ -632,6 +659,8 @@ def dropins(e: Egress, files: list[tuple[str, Path]]) -> dict[str, str]:
                  "User=shunt-%s" % e.id,
                  "CapabilityBoundingSet=" + caps, "AmbientCapabilities=" + caps]
         lines += ["DeviceAllow=%s rw" % d for d in c.get("devices", [])]
+        lines += ["Environment=%s" % _q("%s=%s" % kv) for kv in sorted(c.get("env", {}).items())]
+        lines += runtime
         out[e.sub("client")] = "\n".join(lines + creds) + "\n"
     a = m.get("adapter")
     if a is not None:
@@ -641,7 +670,7 @@ def dropins(e: Egress, files: list[tuple[str, Path]]) -> dict[str, str]:
                  "User=shunt-%s" % e.id,
                  "CapabilityBoundingSet=" + caps, "AmbientCapabilities=" + caps,
                  "StandardInput=file:%s/inputs.json" % rd,
-                 "StandardOutput=truncate:%s/facts" % rd]
+                 "StandardOutput=truncate:%s/facts" % rd] + runtime
         if a.get("in_namespace"):
             lines.append("NetworkNamespacePath=/run/netns/%s" % e.ns)
         else:
@@ -676,7 +705,7 @@ def bridge_config(e: Egress, facts: dict, drivers: list[dict] = ()) -> dict:
         cfg["dns"] = {"servers": [dns]}
         cfg["outbounds"] = [{"protocol": "freedom", "tag": "out",
                              "streamSettings": {"sockopt": {"domainStrategy": "UseIP"}}}]
-    rules = []
+    rules, balancers, watched = [], [], []
     for d in drivers:
         p = d.get("port") if d.get("kind") == "port" else None
         if not p or p.get("host") != e.id or not p.get("via"):
@@ -689,16 +718,34 @@ def bridge_config(e: Egress, facts: dict, drivers: list[dict] = ()) -> dict:
             # it itself and leaves over IPv6 (egress-netns.sh, 2026-10-20).
             inb["sniffing"] = {"enabled": True, "destOverride": ["http", "tls"], "routeOnly": False}
         host, _, port = p["via"]["socks"].rpartition(":")
-        out = {"protocol": "socks", "tag": tag,
+        out = {"protocol": "socks", "tag": tag + "-via",
                "settings": {"servers": [{"address": host, "port": int(port)}]}}
         if m["kind"] == "socks":
             # The relay is reachable only through the tunnel, i.e. the client.
             out["streamSettings"] = {"sockopt": {"dialerProxy": "out"}}
         cfg["inbounds"].append(inb)
         cfg["outbounds"].append(out)
-        rules.append({"type": "field", "inboundTag": [tag + "-in"], "outboundTag": tag})
+        fb = p.get("fallback")
+        fs = slot(fb["driver"], allocate=False) if fb else None
+        if fs:
+            # The same relay on another driver's bridge: taken while the road
+            # through this tunnel does not answer (2026-10-22: AmneziaWG down
+            # 9 hours, WARP with it). The fail-closed rules let exactly that
+            # address and port through (peers_of).
+            cfg["outbounds"].append({"protocol": "socks", "tag": tag + "-fallback",
+                                     "settings": {"servers": [{"address": fs.ns, "port": fb["port"]}]}})
+            watched.append(tag + "-via")
+            balancers.append({"tag": tag, "selector": [tag + "-via"], "fallbackTag": tag + "-fallback"})
+            rules.append({"type": "field", "inboundTag": [tag + "-in"], "balancerTag": tag})
+        else:
+            rules.append({"type": "field", "inboundTag": [tag + "-in"], "outboundTag": tag + "-via"})
+    if watched:
+        cfg["observatory"] = {"subjectSelector": watched,
+                              "probeURL": "https://www.google.com/generate_204", "probeInterval": "15s"}
     if rules:
         cfg["routing"] = {"rules": rules}
+        if balancers:
+            cfg["routing"] = {"balancers": balancers, "rules": rules}
     return cfg
 
 
@@ -784,6 +831,13 @@ def setup(e: Egress, drivers: list[dict]) -> None:
                 e.sys.run(*cmd, check=False)
             continue
         e.sys.run(*cmd)
+    # A runtime directory the egress's root-run predecessor made (AmneziaWG's
+    # /run/amneziawg under egress-netns.sh) is a real directory where systemd
+    # wants its link to /run/private for a dynamic user.
+    for x in e.m.get("runtime_dirs", []):
+        d = RUNTIME / x
+        if d.is_dir() and not d.is_symlink():
+            e.sys.run("rm", "-rf", str(d), check=False)
     write_dropins(e, files)
     e.sys.run("systemctl", "daemon-reload")
 
