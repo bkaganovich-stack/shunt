@@ -1,3 +1,22 @@
+shunt (2.34.0~beta10) unstable; urgency=low
+
+  * Signed driver delivery (step 7 of the egress-drivers plan, first half).
+    components/manifest.json in the repository is signed with the
+    maintainer's key and names driver archives with their sha256. The
+    gateway checks it with ssh-keygen -Y verify against
+    /usr/share/shunt/allowed_signers and refuses a lower serial than the
+    last it accepted. It installs a driver only if that manifest names it
+    and the download matches. The archive must be flat regular files under
+    <id>/ and pass the runner's checks before it replaces anything. Drivers
+    shipped in the package, or placed by hand, are never touched.
+  * VPN servers page: "Дополнительные драйверы" lists what the manifest
+    offers, with install, update and remove. A new driver arrives switched
+    off; an update restarts it only if it was running.
+  * driver_store.py on the gateway (fetch, list, install, remove) and
+    tools/manifest.py for the maintainer (pack, set-driver, sign, verify).
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 21:30:00 +0300
+
 shunt (2.34.0~beta9) unstable; urgency=low
 
   * OpenVPN as a driver (step 6 of the egress-drivers plan): drivers/openvpn

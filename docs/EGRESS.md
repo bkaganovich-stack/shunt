@@ -299,6 +299,25 @@ Three things the package does on FPTN's behalf:
   name. That is the difference between a gateway that comes back and one that
   cannot look up its own upstream.
 
+## Drivers from the signed manifest
+
+A driver that is not in the package can be installed from the signed
+component manifest (`components/manifest.json`, read from GitHub) on the VPN
+servers page, under "Дополнительные драйверы", or from a shell:
+
+    sudo /opt/shunt/scripts/driver_store.py fetch
+    sudo /opt/shunt/scripts/driver_store.py list
+    sudo /opt/shunt/scripts/driver_store.py install <id>
+    sudo /opt/shunt/scripts/driver_store.py remove <id>
+
+The manifest must verify against `/usr/share/shunt/allowed_signers`, and its
+serial must not be lower than the last one accepted. A driver is installed
+only if the manifest names it and the archive's sha256 matches. Drivers that
+ship with Shunt are not touched. A new driver arrives switched off.
+Installed drivers live in `/opt/shunt/drivers/<id>/` like the packaged ones
+and are listed in `/opt/shunt/config/drivers-signed.json`. They stay through a
+Shunt upgrade or a move back to the release channel.
+
 ## What does not follow the order
 
 **sing-box always uses AdGuard.** Its only tunnel outbound is a SOCKS outbound

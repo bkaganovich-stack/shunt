@@ -525,6 +525,57 @@ probes again, going back by itself if an egress that answered stops answering;
   the manifest. Today that is only FPTN's bypass method. The diagnostics
   counter takes a driver's veth from the catalog (`iface`).
 
+### Corrections from step 7a (signed delivery)
+
+Step 7 ships in two betas: 7a (this) delivers drivers from the signed
+manifest; 7b adds the component version check of component-updates stage 1
+on top of the same manifest.
+
+- **The manifest.** `components/manifest.json` with `manifest.json.sig` beside
+  it, read from `raw.githubusercontent.com/<repo>/main/` by a release and from
+  `.../beta/` by a beta, so a manifest is tried on betas before it reaches
+  main. Besides `serial`,
+  `issued` and `components` (empty until 7b), it has `drivers`:
+  `{"<id>": {"version", "url", "sha256", "size", "requires"?, "label"?,
+  "summary"?}}`. `url` is https; the archive goes on a release of this
+  repository.
+- **The key.** A dedicated ed25519 key, `~/.ssh/shunt_manifest_ed25519`,
+  passphrase-protected and used through ssh-agent; it is not the key that
+  reaches the gateway over ssh. Its public half is `packaging/allowed_signers`
+  (principal and namespace `shunt-manifest`), installed as
+  `/usr/share/shunt/allowed_signers`. `build.sh` refuses to build without it.
+- **What the gateway checks** (`src/scripts/driver_store.py`): the signature
+  over the exact bytes, before parsing; the structure; a serial not lower
+  than the accepted one, and the same serial only with the same bytes. The
+  accepted manifest and signature are kept in `/opt/shunt/config/` and
+  re-verified whenever they are read.
+- **What it installs.** Only an id the accepted manifest names, only if the
+  download's sha256 is the manifest's and `requires` is met. The archive is
+  `<id>/` with flat regular files: links, devices, subdirectories and odd
+  names are refused, modes come from the build rule (`adapter` and `client`
+  755, the rest 644), never from the archive. The unpacked driver must pass
+  `egress_run.load` before it replaces anything; the swap is two renames, so
+  a failure leaves the installed driver as it was.
+- **Whose drivers it touches.** Only its own, recorded in
+  `/opt/shunt/config/drivers-signed.json`. A driver dpkg owns (checked with
+  `dpkg-query -S`) or one placed by hand is neither replaced nor removed.
+  If a later Shunt ships the same id, dpkg takes it over and the store
+  treats it as the package's.
+- **Activation.** A new driver arrives off, at the end of the order, as in
+  step 5. An update of a running driver restarts it (`try-restart`); removal
+  requires the egress to be off. Settings and stored inputs survive removal.
+- **Interface.** "Дополнительные драйверы" on the VPN servers page:
+  "Проверить" fetches, each row offers install, update or removal. The
+  catalog is cached ten minutes. A driver's card says it came signed.
+- **Maintainer side** (`tools/manifest.py`): `pack` (reproducible archive,
+  checked by the runner), `set-driver` and `drop-driver` (bump the serial
+  and drop the stale signature), `sign` (through ssh-agent), `verify` (as a
+  gateway does). A test checks that the repository's manifest verifies
+  against the shipped key.
+- **Not in 7a.** Unsigned user drivers behind the "недоверенный драйвер"
+  switch, and `source: user` uploads, stay for later; the order rule
+  "signed before unsigned" waits for them.
+
 ## Tests
 
 - Manifest validation: every field, unknown fields refused, placeholders

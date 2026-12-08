@@ -125,7 +125,7 @@ const UI_SYMBOLS = `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"
   ['geo','rules','subscriptions'].forEach(p=>routeMain.append($('#page-'+p)));routeMain.append(discoveredPage);
   const exitStrip=make('div','route-foot');exitStrip.innerHTML='<span><span>Выход для туннеля</span>: <strong data-ui="egressFull">—</strong><br><span class="muted" data-ui="reserve">—</span></span><a class="plain" href="#egress/vpn">Настроить выходы →</a>';routeMain.append(exitStrip);
   const serverPage=make('section','page');serverPage.id='page-servers';serverPage.innerHTML='<h2>VPN серверы</h2><div class="conn-page-head"><p class="page-desc">Ваши VPN: ключи и конфигурации, проверка подключения и параметры каждого. Включение и порядок — на вкладке «Активный выход».</p><button class="btn btn-primary btn-sm" id="conn-add-btn" onclick="connAddOpen(true)">Добавить подключение</button></div>';
-  serverPage.append($('#conn-cards'));
+  serverPage.append($('#conn-cards'),$('#signed-drivers'));
   main.append(serverPage);
   // Lists: actual file metadata, never the numbers from the design brief.
   const geoPage=$('#page-geo'),geoDetails=make('details','ui-details');geoDetails.append(make('summary','','Обновление гео-баз'),geoPage.querySelector('.card'));
