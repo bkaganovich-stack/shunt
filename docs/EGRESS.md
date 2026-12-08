@@ -20,6 +20,19 @@ what there is now.
 | `adguard` | AdGuard VPN CLI | `127.0.0.1:1081` | `adguardvpn.service` | installed by hand |
 | `fptn` | FPTN | `192.168.244.2:1082` | `shunt-driver@fptn.service` | installed by hand |
 | `key-<id>` | a Shadowsocks, VLESS, VMess or Trojan key | `127.0.0.1:11001` and up | xray itself | nothing to install |
+| any other driver | whatever `drivers/<id>/driver.json` says | `192.168.244.<4n+2>:<1090+n>` | `shunt-driver@<id>.service` | its manifest's `component` |
+
+Since 2.34.0~beta8 every egress except AdGuard and the keys comes from the
+installed drivers (`/opt/shunt/drivers/*/driver.json`), not from a list in
+the code. A driver installed later joins the end of the order, switched off.
+It gets its address slot (`config/egress-slots.json`) when it is first
+switched on, and its card on **VPN серверы** is drawn from its `inputs`: files
+and secrets under **Доступ** (written root-only to `config/egress/<id>/`,
+never sent back to the page), plain inputs under **Параметры** (kept in
+`settings.json` under `egresses.<id>.params`). It can be switched on once
+every required file is in place. AmneziaWG, TrustTunnel, FPTN and WARP keep
+the forms made for them. FPTN's bypass method, which none of them covers, is
+drawn from its manifest.
 
 On this gateway, as of 2026-11-18, the order is
 `amnezia → trusttunnel → adguard → warp → fptn`. FPTN is switched off and no

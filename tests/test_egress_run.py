@@ -584,9 +584,10 @@ class TestTrustTunnelDriver:
         assert (c["host"], c["port"]) == ("192.168.244.10", 1084)
 
     def test_traffic_counter_follows_the_veth(self):
-        text = (ROOT / "src/web/main.py").read_text()
+        import egresses
         e = er.Egress(shipped("trusttunnel"), er.slot("trusttunnel"), FakeSystem())
-        assert '"trusttunnel": "%s"' % e.veth in text
+        assert egresses.CATALOG["trusttunnel"]["iface"] == e.veth == "vd2"
+        assert egresses.CATALOG["warp"]["iface"] == "vd1"      # on AmneziaWG's bridge
 
     def test_amnezias_warp_fallback_still_lands_on_the_tt_port(self):
         # egress-netns.sh's AmneziaWG bridge falls back to TT_NSIP:WARP_PORT
@@ -866,7 +867,7 @@ class TestAmneziaDriver:
         assert (egresses.CATALOG["warp"]["host"], egresses.CATALOG["warp"]["port"]) == ("192.168.244.6", 1086)
         assert health_monitor.AWG_UNIT == "shunt-driver@amnezia"
         assert health_monitor.AWG[:4] == ["ip", "netns", "exec", "amnezia"]
-        assert '"amnezia": "vd1", "warp": "vd1"' in (ROOT / "src/web/main.py").read_text()
+        assert egresses.CATALOG["amnezia"]["iface"] == egresses.CATALOG["warp"]["iface"] == "vd1"
         assert 'MIGRATED="trusttunnel amnezia"' in (ROOT / "packaging/templates/postinst").read_text()
 
 
@@ -1003,7 +1004,7 @@ class TestFptnDriver:
         import egresses
         assert egresses.CATALOG["fptn"]["unit"] == "shunt-driver@fptn.service"
         main = (ROOT / "src/web/main.py").read_text()
-        assert 'FPTN_UNIT = "shunt-driver@fptn"' in main and '"fptn": "vd0"' in main
+        assert 'FPTN_UNIT = "shunt-driver@fptn"' in main and egresses.CATALOG["fptn"]["iface"] == "vd0"
         for gone in ("src/scripts/fptn-egress.sh", "src/scripts/egress-netns.sh", "src/doh_proxy_ns.py",
                      "systemd/shunt-fptn-egress.service", "systemd/shunt-egress@.service"):
             assert not (ROOT / gone).exists(), gone

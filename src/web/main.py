@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.34.0~beta7"
+VERSION = "2.34.0~beta8"
 
 # ── Bootstrap db + features (import before app creation) ─────────────────────
 import db as _db
@@ -3533,9 +3533,10 @@ def _unit_state(unit: str) -> str:
 # have a veth to their namespace, whose host side sends what goes out (tx) and
 # receives what comes back (rx). A key egress is xray's own outbound and has
 # neither. Drivers (egress_run.py) name their host-side veth vd<slot>:
-# FPTN's is vd0, AmneziaWG's (and WARP's, on its bridge) vd1, TrustTunnel's vd2. Until 2.32 only AdGuard was counted, and the diagnostics page said
-# "not a byte" for as long as the house rode the cascade.
-_EGRESS_IFACE = {"amnezia": "vd1", "warp": "vd1", "trusttunnel": "vd2", "fptn": "vd0"}
+# FPTN's is vd0, AmneziaWG's (and WARP's, on its bridge) vd1, TrustTunnel's vd2;
+# the catalog gives each driver's ("iface"). Until 2.32 only AdGuard was
+# counted, and the diagnostics page said "not a byte" for as long as the house
+# rode the cascade.
 
 
 def _egress_counter(settings: dict) -> dict:
@@ -3545,8 +3546,9 @@ def _egress_counter(settings: dict) -> dict:
     label = _eg.label(settings, ident)
     if ident == "adguard":
         return {"kind": "acct", "label": label}
-    if ident in _EGRESS_IFACE:
-        return {"kind": "iface", "iface": _EGRESS_IFACE[ident], "label": label}
+    iface = _eg.fixed().get(ident, {}).get("iface")
+    if iface:
+        return {"kind": "iface", "iface": iface, "label": label}
     return {"kind": "none", "label": label}
 
 
@@ -3591,6 +3593,27 @@ def _egress_config_mtime(ident: str) -> Optional[int]:
         return None
 
 
+def _driver_facts(ident: str) -> dict:
+    """
+    What the page needs to draw a driver's forms from its manifest: each
+    input's kind and limits, and for a stored one only whether it is set --
+    a token or a config never goes back to the page.
+    """
+    m = _eg.drivers().get(ident) or {}
+    plain = {i["key"] for i in _eg.plain_inputs(m)}
+    inputs = []
+    for i in m.get("inputs", []):
+        d = {k: i[k] for k in ("key", "type", "label", "required", "secret", "default",
+                               "choices", "min", "max") if k in i}
+        if _eg.stored(i):
+            d.update(stored=True, set=(_eg.EGRESS_DIR / ident / i.get("file", i["key"])).is_file())
+        else:
+            d["param"] = i["key"] in plain
+        inputs.append(d)
+    return {"kind": m.get("kind"), "inputs": inputs,
+            "via": (m.get("port") or {}).get("host") if m.get("kind") == "port" else None}
+
+
 @app.get("/api/egresses")
 async def get_egresses(u: str = Depends(auth_dep)):
     """Every egress in the user's order, with what it is doing right now."""
@@ -3607,14 +3630,15 @@ async def get_egresses(u: str = Depends(auth_dep)):
         row = {"id": e, "label": c["label"], "cascade": e in _eg.CASCADE, "kind": "key" if c.get("key") else e,
                "configured": _eg.configured(e), "enabled": _eg.enabled(s, e),
                "primary": bool(cands) and cands[0] == e, "active": e == active,
-               "alive": ok, "service": _unit_state(c["unit"]) if "unit" in c else
-               _unit_state(cat[c["via"]]["unit"]) if c.get("via") else
+               "alive": ok, "service": _unit_state(_eg.unit(e)) if c.get("driver") else
                xray if c.get("key") else _unit_state("adguardvpn.service"),
                "socks": "%s:%s" % _eg.socks(s, e),
                "config_updated": _egress_config_mtime(e),
                "prev_available": _egress_prev_path(e) is not None,
                "params": _eg.params(s, e), "pinned": _eg.pinned_rules(s, e),
                "config_facts": _egress_config_facts(e)}
+        if c.get("driver"):
+            row["driver"] = _driver_facts(e)
         if c.get("key"):
             k = _eg.key_server(s, e)
             row.update(prev_available=bool(k.get("prev_key")), config_updated=k.get("updated"),
@@ -3742,7 +3766,7 @@ async def set_egress_config(ident: str, req: EgressConfigReq, u: str = Depends(a
     os.replace(tmp, target)
     restarted = False
     if _eg.enabled(load_settings(), ident):
-        subprocess.run(["systemctl", "restart", _eg.CATALOG[ident]["unit"]], capture_output=True)
+        subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
         restarted = True
     return {"ok": True, "restarted": restarted}
 
@@ -3758,21 +3782,79 @@ async def set_egress_params(ident: str, req: EgressParamsReq, u: str = Depends(a
     kept apart from the server-issued file and applied over it at every start.
     The egress reconnects; if it carries the house, the house waits a moment.
     """
-    if ident not in _eg.CASCADE:
+    if ident not in _eg.CASCADE and not _eg.plain_inputs(_eg.drivers().get(ident) or {}):
         raise HTTPException(400, "У этого выхода нет таких параметров")
     try:
         clean = _eg.clean_params(ident, req.params)
     except ValueError as e:
         raise HTTPException(400, str(e))
     s = load_settings()
+    if ident not in _eg.CASCADE:
+        # Any other driver: the keys sent change, the rest stay; None is "back
+        # to the driver's default".
+        merged = _eg.params(s, ident)
+        merged.update(clean)
+        clean = {k: v for k, v in merged.items() if v is not None}
     s.setdefault("egresses", {}).setdefault(ident, {})["params"] = clean
     save_settings(s)
     restarted = False
     if _eg.enabled(s, ident):
-        subprocess.run(["systemctl", "restart", _eg.CATALOG[ident]["unit"]], capture_output=True)
+        subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
         restarted = True
     return {"ok": True, "params": clean, "restarted": restarted,
             "was_active": _eg.active(s) == ident}
+
+
+class EgressInputReq(BaseModel):
+    text: str
+
+
+@app.post("/api/egresses/{ident}/input/{key}")
+async def set_egress_input(ident: str, key: str, req: EgressInputReq, u: str = Depends(auth_dep)):
+    """
+    One stored input of a driver -- a file or a secret from its manifest --
+    written root-only where the runner reads it, the previous one kept
+    beside it. Like a config, it never goes back to the page.
+    """
+    m = _eg.drivers().get(ident)
+    inp = next((i for i in (m or {}).get("inputs", []) if i["key"] == key and _eg.stored(i)), None)
+    if inp is None:
+        raise HTTPException(404, "У этого выхода нет такого поля")
+    text = (req.text or "").replace("\r\n", "\n").strip()
+    if not text:
+        raise HTTPException(400, "Пустое значение")
+    if len(text) > 65536:
+        raise HTTPException(400, "Слишком большое значение")
+    if inp["type"] != "file" and "\n" in text:
+        raise HTTPException(400, "Нужна одна строка")
+    if "file" in inp and _EGRESS_CONFIG_FILE.get(ident) == inp["file"]:
+        try:
+            _check_egress_config(ident, text + "\n")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    d = _eg.EGRESS_DIR / ident
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d.parent, 0o700)
+    os.chmod(d, 0o700)
+    target = d / inp.get("file", key)
+    # FPTN's token is a link to /etc/fptn-client/token, which its own page
+    # writes too: the link stays, the file it names is replaced.
+    if target.is_symlink():
+        target = target.resolve()
+    if target.exists():
+        prev = target.with_name(target.name + ".prev")
+        prev.write_bytes(target.read_bytes())
+        os.chmod(prev, 0o600)
+    tmp = target.with_name(target.name + ".new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text + "\n")
+    os.replace(tmp, target)
+    restarted = False
+    if _eg.enabled(load_settings(), ident):
+        subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
+        restarted = True
+    return {"ok": True, "restarted": restarted}
 
 
 @app.post("/api/egresses/{ident}/restore")
@@ -3803,7 +3885,7 @@ async def restore_egress_credentials(ident: str, u: str = Depends(auth_dep)):
     s = load_settings()
     restarted = False
     if _eg.enabled(s, ident):
-        subprocess.run(["systemctl", "restart", _eg.CATALOG[ident]["unit"]], capture_output=True)
+        subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
         restarted = True
     return {"ok": True, "restarted": restarted}
 
@@ -3842,6 +3924,8 @@ async def set_egresses(req: EgressesReq, u: str = Depends(auth_dep)):
         elif _eg.is_key(e):
             _eg.key_server(s, e)["enabled"] = bool(on)
         else:
+            if on:
+                _eg.ensure_slot(e)        # a driver new to this gateway gets its address now
             s.setdefault("egresses", {}).setdefault(e, {})["enabled"] = bool(on)
     # Switching off the last tunnel would send the whole house out directly
     # without anyone having asked for that -- the one outcome this list exists

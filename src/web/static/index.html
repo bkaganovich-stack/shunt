@@ -4666,7 +4666,20 @@ const KEY_TYPES = [
   ['vmess', 'VMess', 'vmess://…'],
   ['trojan', 'Trojan', 'trojan://…@сервер:порт?…#имя'],
 ];
-function egKind(e) { return e.kind === 'key' ? (e.key && e.key.protocol || 'Ключ') + ' · ключ' : (EG_KIND[e.id] || ''); }
+// Drivers installed after these get their forms drawn from their manifests'
+// inputs (drvAccess, drvParamRows); these keep the forms made for them.
+const DRV_TAILORED = { amnezia: ['conf', 'mtu', 'i1'], trusttunnel: ['endpoint', 'protocol', 'anti_dpi'],
+                       fptn: ['token', 'server'], warp: [] };
+const DRV_KIND = { tun: 'Драйвер · туннель', socks: 'Драйвер · SOCKS', port: 'Драйвер · порт другого выхода' };
+function egKind(e) {
+  if (e.kind === 'key') return (e.key && e.key.protocol || 'Ключ') + ' · ключ';
+  return EG_KIND[e.id] || (e.driver ? DRV_KIND[e.driver.kind] || 'Драйвер' : '');
+}
+// A driver's inputs that no form made for it covers.
+function drvInputs(e, stored) {
+  const own = DRV_TAILORED[e.id] || [];
+  return ((e.driver || {}).inputs || []).filter(i => !own.includes(i.key) && (stored ? i.stored : i.param));
+}
 const EG_ICON = {
   up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
   down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M18 13l-6 6-6-6"/></svg>',
@@ -4843,6 +4856,7 @@ function connAccess(e) {
       </div>
     </div>`;
   }
+  if (e.driver && !(id in DRV_TAILORED)) return drvAccess(e);
   if (id === 'adguard') return `<div class="conn-block">
       <div class="conn-block-title">Доступ</div>
       <div class="info-row"><span class="info-key">Учётная запись</span><span class="info-val monospace text-muted" id="conn-ag-license">загрузка…</span></div>
@@ -4880,9 +4894,106 @@ function connAccess(e) {
     </div>`;
 }
 
+// ── Формы драйвера по его манифесту ──────────────────────────────────────────
+function drvAccess(e) {
+  const id = e.id, d = e.driver || {};
+  if (d.kind === 'port') {
+    const host = egRow(d.via);
+    return `<div class="conn-block">
+      <div class="conn-block-title">Доступ</div>
+      <div class="info-row"><span class="info-key">Путь</span><span class="info-val">через ${escHtml(host ? host.label : d.via)}</span></div>
+      <p class="conn-hint">Своего доступа у этого выхода нет. Если выключить тот, через который он идёт, выключится и он.</p>
+    </div>`;
+  }
+  const ins = drvInputs(e, true);
+  if (!ins.length) return '';
+  const rows = ins.map(i => {
+    const ed = id + '--' + i.key, open = !!_conn.editing[ed];
+    const state = i.set ? 'задано' : `<span class="text-yellow">${i.required ? 'не задано' : 'не задано (необязательно)'}</span>`;
+    return `<div class="info-row"><span class="info-key">${escHtml(i.label || i.key)}</span><span class="info-val">${state}</span></div>
+      <div class="btn-row" ${open ? 'hidden' : ''} id="conn-access-btns-${ed}">
+        <button class="btn btn-secondary btn-sm" onclick="connEdit('${ed}', true)">${i.set ? 'Заменить' : 'Добавить'}</button>
+      </div>
+      <div class="conn-editor" id="conn-editor-${ed}" ${open ? '' : 'hidden'}>
+        ${i.type === 'file' ? `<textarea id="conn-text-${ed}" autocomplete="off" spellcheck="false"></textarea>`
+          : `<input type="password" id="conn-text-${ed}" autocomplete="off" spellcheck="false">`}
+        <div class="btn-row">
+          <button class="btn btn-primary btn-sm" onclick="drvSaveInput('${id}', '${i.key}')">Сохранить</button>
+          ${i.type === 'file' ? `<label class="btn btn-secondary btn-sm" for="conn-file-${ed}">Из файла</label><input type="file" id="conn-file-${ed}" onchange="connFile('${ed}', this)">` : ''}
+          <button class="btn btn-secondary btn-sm" onclick="connEdit('${ed}', false)">Отмена</button>
+          <span class="conn-note" id="conn-access-note-${ed}"></span>
+        </div>
+      </div>`;
+  }).join('');
+  return `<div class="conn-block">
+      <div class="conn-block-title">Доступ</div>
+      ${rows}
+      <p class="conn-hint">Хранится на шлюзе, доступно только root; на страницу не возвращается. Прежнее значение сохраняется рядом.</p>
+    </div>`;
+}
+
+function drvParamRows(e) {
+  const id = e.id, p = e.params || {};
+  return drvInputs(e, false).map(i => {
+    const el = 'conn-dp-' + id + '-' + i.key, v = p[i.key];
+    const sub = i.default !== undefined ? `<span class="conn-sub">По умолчанию: ${escHtml(String(i.default))}</span>` : '';
+    let ctl;
+    if (i.type === 'choice') {
+      const cur = v !== undefined ? v : i.default;
+      ctl = `<select id="${el}">${i.default === undefined ? '<option value="">—</option>' : ''}${(i.choices || []).map(c => `<option value="${escHtml(c)}" ${c === cur ? 'selected' : ''}>${escHtml(c)}</option>`).join('')}</select>`;
+    } else if (i.type === 'bool') {
+      const on = v !== undefined ? v : !!i.default;
+      ctl = `<label class="toggle"><input type="checkbox" id="${el}" ${on ? 'checked' : ''}><span class="slider"></span></label>`;
+    } else if (i.type === 'json') {
+      return `<div class="override-row"><div class="override-label">${escHtml(i.label || i.key)}${sub}</div></div>
+        <div class="conn-i1"><textarea id="${el}" spellcheck="false" placeholder="JSON">${v !== undefined ? escHtml(JSON.stringify(v)) : ''}</textarea></div>`;
+    } else {
+      const range = i.type === 'int' && (i.min !== undefined || i.max !== undefined) ? `<span class="conn-sub">От ${i.min ?? '…'} до ${i.max ?? '…'}</span>` : '';
+      ctl = `<input type="text" id="${el}" ${i.type === 'int' ? 'inputmode="numeric"' : ''} value="${v !== undefined ? escHtml(String(v)) : ''}" placeholder="${i.default !== undefined ? escHtml(String(i.default)) : ''}">`;
+      return `<div class="override-row"><div class="override-label">${escHtml(i.label || i.key)}${sub || range}</div>${ctl}</div>`;
+    }
+    return `<div class="override-row"><div class="override-label">${escHtml(i.label || i.key)}${sub}</div>${ctl}</div>`;
+  }).join('');
+}
+
+// What the generic rows of a driver now say, as /params takes it: only what
+// differs from what is saved, so an untouched form sends nothing.
+function drvParamValues(e) {
+  const out = {}, p = e.params || {};
+  for (const i of drvInputs(e, false)) {
+    const el = document.getElementById('conn-dp-' + e.id + '-' + i.key);
+    if (!el) continue;
+    let v;
+    if (i.type === 'bool') v = el.checked;
+    else if (i.type === 'json') {
+      const raw = el.value.trim();
+      if (!raw) v = null;
+      else { try { v = JSON.parse(raw); } catch (_) { throw new Error((i.label || i.key) + ': это не JSON'); } }
+    } else v = el.value.trim() === '' ? null : el.value.trim();
+    const cur = p[i.key] !== undefined ? p[i.key] : (i.type === 'bool' ? !!i.default : i.default ?? null);
+    if (JSON.stringify(v) !== JSON.stringify(cur) && !(v === null && p[i.key] === undefined)) out[i.key] = v;
+  }
+  return out;
+}
+
+async function drvSaveInput(id, key) {
+  const ed = id + '--' + key, el = document.getElementById('conn-text-' + ed);
+  const text = (el && el.value || '').trim();
+  if (!text) { connNote('access', ed, 'Вставьте значение', 'bad'); return; }
+  if (!egAskIfCarrying(id, 'После сохранения он переподключится')) return;
+  connNote('access', ed, 'Сохраняю…');
+  const r = await api('POST', '/api/egresses/' + id + '/input/' + key, { text });
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok || !d.ok) { connNote('access', ed, d.detail || 'Не удалось', 'bad'); return; }
+  _conn.editing[ed] = false;
+  toast(t(d.restarted ? 'Сохранено, выход переподключается' : 'Сохранено'));
+  setTimeout(loadConnections, d.restarted ? 7000 : 300);
+}
+
 function connParams(e) {
   const id = e.id, p = e.params || {}, f = e.config_facts || {};
-  if (id === 'warp') return '';
+  const extra = e.driver ? drvParamRows(e) : '';
+  if (id === 'warp' || (e.driver && !(id in DRV_TAILORED) && !extra)) return '';
   let rows = '';
   if (id === 'adguard') {
     const ag = _conn.ag || {};
@@ -4920,6 +5031,7 @@ function connParams(e) {
       <div class="override-row"><div class="override-label">Защита от DPI<span class="conn-sub">Дополнительная маскировка соединения</span></div>
         <label class="toggle"><input type="checkbox" id="conn-tt-anti" ${anti ? 'checked' : ''}><span class="slider"></span></label></div>`;
   }
+  rows += extra;
   return `<div class="conn-block">
       <div class="conn-block-title">Параметры</div>
       ${rows}
@@ -5143,9 +5255,30 @@ async function connSaveParams(id) {
     req = ['PUT', '/api/egresses/trusttunnel/params', { params: {
       protocol: document.getElementById('conn-tt-proto').value, anti_dpi: document.getElementById('conn-tt-anti').checked } }];
   } else if (id === 'fptn') {
-    const v = document.getElementById('conn-fp-server').value;
-    if (!v) { connNote('params', id, 'Выберите сервер', 'bad'); return; }
-    req = ['POST', '/api/fptn', { server: v }];
+    // The server is FPTN's own setting; the rest (the bypass method) are the
+    // driver's parameters. Each is sent only if it changed: either restarts it.
+    const e = egRow(id), v = document.getElementById('conn-fp-server').value;
+    let extra;
+    try { extra = drvParamValues(e); } catch (err) { connNote('params', id, err.message, 'bad'); return; }
+    const serverChanged = v && v !== (_conn.fp || {}).server;
+    if (!serverChanged && !Object.keys(extra).length) { connNote('params', id, 'Ничего не изменилось'); return; }
+    if (!egAskIfCarrying(id, 'Он переподключится с новыми параметрами')) return;
+    connNote('params', id, 'Сохраняю…');
+    for (const rq of [Object.keys(extra).length && ['PUT', '/api/egresses/fptn/params', { params: extra }],
+                      serverChanged && ['POST', '/api/fptn', { server: v }]].filter(Boolean)) {
+      const r = await api(...rq);
+      const d = r ? await r.json().catch(() => ({})) : {};
+      if (!r || !r.ok || d.ok === false) { connNote('params', id, d.detail || 'Не удалось', 'bad'); return; }
+    }
+    connNote('params', id, 'Сохранено', 'ok');
+    toast(t('Параметры сохранены'));
+    setTimeout(loadConnections, 7000);
+    return;
+  } else if ((egRow(id) || {}).driver && !(id in DRV_TAILORED)) {
+    let params;
+    try { params = drvParamValues(egRow(id)); } catch (err) { connNote('params', id, err.message, 'bad'); return; }
+    if (!Object.keys(params).length) { connNote('params', id, 'Ничего не изменилось'); return; }
+    req = ['PUT', '/api/egresses/' + id + '/params', { params }];
   } else if (id === 'adguard') {
     return connSaveAdguard();
   } else if ((egRow(id) || {}).kind === 'key') {
