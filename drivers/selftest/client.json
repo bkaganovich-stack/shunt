@@ -1,0 +1,4 @@
+{"log": {"loglevel": "warning", "access": "none"},
+ "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": 1085, "protocol": "socks",
+               "settings": {"auth": "noauth", "udp": true}}],
+ "outbounds": [{"protocol": "freedom", "tag": "out"}]}

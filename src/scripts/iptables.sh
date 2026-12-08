@@ -177,13 +177,14 @@ iptables -t mangle -N XRAY_PREROUTING
 iptables -t mangle -A PREROUTING -j XRAY_PREROUTING
 
 # Skip already-marked (xray's own) traffic
-# The isolated egresses live in netns on 192.168.244.0/28: FPTN on .0/30, the
-# cascade's AmneziaWG on .4/30 and TrustTunnel on .8/30. Their exclusion
+# The isolated egresses live in netns on 192.168.244.0/24, one /30 each: FPTN
+# on .0/30, the cascade's AmneziaWG on .4/30, TrustTunnel on .8/30, drivers
+# (egress_run.py) from .12/30 on. Their exclusion
 # belongs here, not in their scripts: this chain is flushed and rebuilt on
 # every shunt restart, so a rule added elsewhere silently disappears and the
 # egress starts being TPROXY-ed into the primary one — a second exit must never
 # be able to disturb the first.
-iptables -t mangle -A XRAY_PREROUTING -s 192.168.244.0/28 -j RETURN
+iptables -t mangle -A XRAY_PREROUTING -s 192.168.244.0/24 -j RETURN
 iptables -t mangle -A XRAY_PREROUTING -m mark --mark $XRAY_MARK -j RETURN
 # Skip multicast / broadcast
 iptables -t mangle -A XRAY_PREROUTING -d 224.0.0.0/4   -j RETURN

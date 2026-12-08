@@ -1,0 +1,14 @@
+{
+  "id": "selftest",
+  "label": "Проверка механизма запуска",
+  "kind": "socks",
+  "contract": 1,
+  "internal": true,
+  "client": {
+    "exec": ["/opt/shunt/bin/xray", "run", "-config", "{driver}/client.json"],
+    "ready": {"listen": "127.0.0.1:1085", "timeout": 20}
+  },
+  "endpoints": "any",
+  "inputs": [],
+  "health": {"extra": null}
+}
