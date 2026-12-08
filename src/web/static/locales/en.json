@@ -1215,7 +1215,20 @@
     "через AmneziaWG": "through AmneziaWG",
     "Своих ключей у этого выхода нет: клиент WARP зарегистрирован на сервере в Майами и проверяется там командой": "This egress has no keys of its own: the WARP client is registered on the Miami server and is checked there with",
     "Если выключить AmneziaWG, выключится и он.": "Switching AmneziaWG off switches it off too.",
-    "Выход": "Egress"
+    "Выход": "Egress",
+    "Драйвер · туннель": "Driver · tunnel",
+    "Драйвер · SOCKS": "Driver · SOCKS",
+    "Драйвер · порт другого выхода": "Driver · port of another egress",
+    "Драйвер": "Driver",
+    "задано": "set",
+    "не задано": "not set",
+    "не задано (необязательно)": "not set (optional)",
+    "Хранится на шлюзе, доступно только root; на страницу не возвращается. Прежнее значение сохраняется рядом.": "Kept on the gateway, readable by root only; never sent back to the page. The previous value is kept beside it.",
+    "Своего доступа у этого выхода нет. Если выключить тот, через который он идёт, выключится и он.": "This egress has no access of its own. Switching off the one it goes through switches it off too.",
+    "Ничего не изменилось": "Nothing changed",
+    "Вставьте значение": "Paste the value",
+    "Способ обхода блокировок": "Bypass method",
+    "Токен доступа (fptn:… или fptnb:…)": "Access token (fptn:… or fptnb:…)"
   },
   "patterns": [
     [
@@ -1648,6 +1661,22 @@
     [
       "^Удалить (.+)$",
       "Remove $1"
+    ],
+    [
+      "^По умолчанию: (.+)$",
+      "Default: $1"
+    ],
+    [
+      "^От (.+) до (.+)$",
+      "From $1 to $2"
+    ],
+    [
+      "^через (.+)$",
+      "via $1"
+    ],
+    [
+      "^(.+): это не JSON$",
+      "$1: not JSON"
     ]
   ]
 }

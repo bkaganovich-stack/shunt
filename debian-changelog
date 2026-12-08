@@ -1,3 +1,18 @@
+shunt (2.34.0~beta8) unstable; urgency=low
+
+  * The egress catalog is read from the installed drivers (step 5 of the
+    egress-drivers plan). Only AdGuard is still built in. A driver installed
+    later joins the end of the order, switched off. It gets its address when
+    it is first switched on, and it can be switched on once the files it
+    requires are in place.
+  * VPN servers page: a driver's card is drawn from its manifest's inputs.
+    Files and secrets are saved root-only and never shown again, and the
+    previous value is kept. Plain inputs are parameters. The existing
+    egresses keep their own forms. FPTN gains its bypass method there.
+  * FPTN counts as configured only once it has a token.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 18:35:00 +0300
+
 shunt (2.34.0~beta7) unstable; urgency=low
 
   * FPTN runs as a driver (step 4 of the egress-drivers plan):

@@ -464,6 +464,39 @@ probes again, going back by itself if an egress that answered stops answering;
   in 6 s and exited in France. `bypass` is an input, `obfuscation` by
   default.
 
+### Corrections from step 5 (catalog and forms)
+
+- AdGuard is the one built-in egress. Every other entry is read from the
+  installed manifests (`egresses.fixed()`; `CATALOG` is kept as a name for
+  the same mapping). Internal drivers (`selftest`, `warptt`) are skipped and
+  so is a manifest the runner rejects. The read is cached on the
+  modification times of the drivers directory and the slot file.
+- The web process reads a slot without allocating or locking. The runner
+  replaces the slot file whole, so a read sees one version or the other. A
+  driver that has never run has no address (port 0, which nothing answers).
+  Switching it on allocates the slot before the unit starts, so xray and the
+  watchdog know where it will listen.
+- `configured()` is the same test the runner makes: every required file or
+  secret input is in `config/egress/<id>/`. A port is configured when its
+  host is. For FPTN this means a token now, where before it was always
+  "configured" and failed at start.
+- Which inputs the page edits as parameters: plain inputs **without** a
+  `file`. An input with a `file` is where an older Shunt kept it and keeps
+  being written there (FPTN's server on its own page, TrustTunnel's
+  protocol). For a driver other than the cascade, `/params` merges the keys
+  it is sent and `null` restores the default. The cascade keeps its own
+  validation and its replace-all semantics.
+- Stored inputs go through `POST /api/egresses/<id>/input/<key>`: one line
+  for a secret, text for a file, 64 KiB at most, the previous value kept as
+  `.prev`, the unit restarted if the driver is on. A stored input that is a
+  link (FPTN's token → `/etc/fptn-client/token`) keeps the link, and the file
+  it names is replaced. AmneziaWG's and TrustTunnel's files get the same
+  checks as on `/config`.
+- The page keeps the forms made for AdGuard, AmneziaWG, TrustTunnel, FPTN and
+  WARP (`DRV_TAILORED` lists the inputs each covers) and draws the rest from
+  the manifest. Today that is only FPTN's bypass method. The diagnostics
+  counter takes a driver's veth from the catalog (`iface`).
+
 ## Tests
 
 - Manifest validation: every field, unknown fields refused, placeholders

@@ -24,31 +24,150 @@ Pure functions only; probing and applying live in main.py.
 """
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
 
 EGRESS_DIR = Path("/opt/shunt/config/egress")
+_HERE = Path(__file__).resolve().parent
 
-CATALOG = {
-    "adguard":     {"label": "AdGuard VPN", "host": "127.0.0.1", "port": 1081},
-    "amnezia":     {"label": "AmneziaWG (свой каскад)", "host": "192.168.244.6", "port": 1083,
-                    "unit": "shunt-driver@amnezia.service"},
-    "trusttunnel": {"label": "TrustTunnel (свой каскад)", "host": "192.168.244.10", "port": 1084,
-                    "unit": "shunt-driver@trusttunnel.service"},
-    "fptn":        {"label": "FPTN", "host": "192.168.244.2", "port": 1082,
-                    "unit": "shunt-driver@fptn.service"},
-    # Cloudflare WARP on the Miami server, reached through the AmneziaWG tunnel:
-    # a second inbound on its bridge (the "warp" port driver) leads to the relay on
-    # the cascade link. Added 2026-10-20, when Google began placing the
-    # NetGrid address -- and AdGuard's Atlanta one -- in Russia and Gemini
-    # refused both, while a Cloudflare address in Miami stayed American.
-    # It has no unit of its own: it lives and dies with AmneziaWG's.
-    "warp":        {"label": "Cloudflare WARP (через каскад)", "host": "192.168.244.6", "port": 1086,
-                    "via": "amnezia", "tcp_only": True},
-}
+# AdGuard is the one egress that is not a driver: its CLI is installed and
+# configured on a page of its own and listens on loopback.
+BUILTIN = {"adguard": {"label": "AdGuard VPN", "host": "127.0.0.1", "port": 1081}}
 # Until the user says otherwise: AdGuard carries the house, the cascade is the
-# first reserve (agreed 2026-10-12), FPTN the last.
+# first reserve (agreed 2026-10-12), FPTN the last. A driver installed later
+# joins at the end of the list, switched off (step 5 of the drivers plan).
 DEFAULT_ORDER = ["adguard", "amnezia", "trusttunnel", "fptn", "warp"]
 CASCADE = ("amnezia", "trusttunnel")
+
+
+# ── Drivers ─────────────────────────────────────────────────────────────────
+# Every other egress is a driver (egress_run.py): a directory under
+# /opt/shunt/drivers whose driver.json says what it is called, what it needs
+# from the user (inputs) and how it is reached. Since 2.34 the catalog is read
+# from those manifests, so a new driver appears here by being installed.
+
+def _runner():
+    """egress_run, from /opt/shunt/scripts on the gateway or src/scripts here."""
+    try:
+        import egress_run
+    except ImportError:
+        d = str(_HERE.parent / "scripts")
+        if d not in sys.path:
+            sys.path.insert(0, d)
+        import egress_run
+    return egress_run
+
+
+def _drivers_root() -> Path:
+    r = _runner()
+    if r.DRIVERS.is_dir():
+        return r.DRIVERS
+    return _HERE.parent.parent / "drivers"       # a checkout: <repo>/drivers
+
+
+def _mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _slot(r, ident: str):
+    """The driver's address slot if it has one; never allocates and never locks
+    (the runner replaces the file whole, so a read sees one version or the other)."""
+    if ident in r.FIXED:
+        i, port = r.FIXED[ident]
+        return r.Slot(i, port)
+    try:
+        i = json.loads(r._slots_file().read_text()).get(ident)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return r.Slot(i, r.PORT_BASE + i) if isinstance(i, int) else None
+
+
+_CACHE: dict = {}
+
+
+def drivers() -> dict:
+    """Installed, user-facing drivers by id: their manifests, as validated by the runner."""
+    r = _runner()
+    root = _drivers_root()
+    key = (str(root), _mtime(root))
+    if _CACHE.get("drivers_key") != key:
+        found = {}
+        for d in sorted(root.glob("*/driver.json")):
+            try:
+                m = r.load(d.parent.name, root)
+            except r.Invalid:
+                continue                       # a broken manifest is the runner's to report
+            if not m.get("internal"):
+                found[m["id"]] = m
+        _CACHE.update(drivers_key=key, drivers=found)
+    return _CACHE["drivers"]
+
+
+def _entry(r, m: dict, all_: dict) -> dict:
+    if m["kind"] == "port":
+        p = m["port"]
+        host = all_.get(p["host"])
+        sl = _slot(r, p["host"]) if host else None
+        # A port lives on its host driver's bridge and has no unit of its own:
+        # it lives and dies with the host's.
+        return {"label": m["label"], "host": sl.ns if sl else None, "port": p["port"],
+                "via": p["host"], "tcp_only": True, "iface": "vd%d" % sl.index if sl else None,
+                "driver": True}
+    sl = _slot(r, m["id"])
+    return {"label": m["label"], "host": sl.ns if sl else None, "port": sl.port if sl else None,
+            "unit": "shunt-driver@%s.service" % m["id"], "iface": "vd%d" % sl.index if sl else None,
+            "driver": True}
+
+
+def fixed() -> dict:
+    """AdGuard and every installed driver: every egress that is not a key."""
+    r = _runner()
+    ds = drivers()
+    key = (_CACHE.get("drivers_key"), _mtime(r._slots_file()))
+    if _CACHE.get("fixed_key") != key:
+        out = dict(BUILTIN)
+        for ident, m in ds.items():
+            out[ident] = _entry(r, m, ds)
+        _CACHE.update(fixed_key=key, fixed=out)
+    return _CACHE["fixed"]
+
+
+def __getattr__(name):
+    # CATALOG was a literal until 2.34; it is the same mapping, now read from
+    # the installed drivers each time it is asked for.
+    if name == "CATALOG":
+        return fixed()
+    raise AttributeError(name)
+
+
+def unit(ident: str) -> str | None:
+    """The systemd unit that runs the egress, for a port its host's."""
+    c = fixed().get(ident) or {}
+    if c.get("via"):
+        return unit(c["via"])
+    return c.get("unit")
+
+
+def ensure_slot(ident: str) -> None:
+    """Give a driver its address before it is first switched on, so the page,
+    xray and the watchdog know where it will listen before the runner starts."""
+    m = drivers().get(ident)
+    if m and m["kind"] != "port":
+        _runner().slot(ident, allocate=True)
+
+
+def _input_path(ident: str, inp: dict, base: Path) -> Path:
+    return base / ident / inp.get("file", inp["key"])
+
+
+def stored(inp: dict) -> bool:
+    """An input kept in a root-only file rather than in settings.json."""
+    return inp["type"] == "file" or bool(inp.get("secret"))
+
 
 # ── Key-based servers ────────────────────────────────────────────────────────
 KEY_PREFIX = "key-"
@@ -84,8 +203,8 @@ def free_key_port(settings: dict) -> int:
 
 
 def catalog(settings: dict) -> dict:
-    """Every egress there is: the fixed ones and one per key."""
-    out = dict(CATALOG)
+    """Every egress there is: AdGuard, the installed drivers and one per key."""
+    out = dict(fixed())
     for k in key_servers(settings):
         out[KEY_PREFIX + k["id"]] = {"label": k.get("name") or key_protocol(k.get("key", "")) or "Ключ",
                                      "host": KEY_HOST, "port": k.get("socks_port"),
@@ -99,23 +218,34 @@ def label(settings: dict, ident: str) -> str:
 
 
 def order(settings: dict) -> list[str]:
-    """The saved order, made whole: unknown ids dropped, missing ones appended."""
+    """
+    The saved order, made whole: unknown ids dropped, missing ones appended --
+    the usual ones in their usual places, then drivers installed since, then keys.
+    """
     known = catalog(settings)
     saved = [e for e in (settings.get("egress_order") or []) if e in known]
     saved = list(dict.fromkeys(saved))
-    return saved + [e for e in list(DEFAULT_ORDER) + [e for e in known if is_key(e)] if e not in saved]
+    rest = [e for e in DEFAULT_ORDER if e in known] + \
+           [e for e in known if not is_key(e) and e not in DEFAULT_ORDER] + \
+           [e for e in known if is_key(e)]
+    return saved + [e for e in rest if e not in saved]
 
 
-def configured(ident: str, base: Path = EGRESS_DIR) -> bool:
-    """A cascade egress exists only once the server has issued it a config."""
-    if ident in CATALOG and CATALOG[ident].get("via"):
-        return configured(CATALOG[ident]["via"], base)
-    if ident not in CASCADE:
+def configured(ident: str, base: Path | None = None) -> bool:
+    """
+    A driver is usable once every file it requires is in place (AmneziaWG's
+    awg.conf, FPTN's token) -- the runner refuses to start it otherwise. A
+    port rides its host. AdGuard and keys carry their own configuration.
+    """
+    base = base or EGRESS_DIR
+    c = fixed().get(ident)
+    if c and c.get("via"):
+        return configured(c["via"], base)
+    m = drivers().get(ident)
+    if not m:
         return True
-    try:
-        return any((base / ident).iterdir())
-    except OSError:
-        return False
+    return all(_input_path(ident, i, base).is_file()
+               for i in m.get("inputs", []) if stored(i) and i.get("required"))
 
 
 def enabled(settings: dict, ident: str, is_configured=None) -> bool:
@@ -130,7 +260,7 @@ def enabled(settings: dict, ident: str, is_configured=None) -> bool:
     if is_key(ident):
         k = key_server(settings, ident)
         return bool(k and k.get("enabled", True) and k.get("socks_port"))
-    via = CATALOG.get(ident, {}).get("via")
+    via = fixed().get(ident, {}).get("via")
     if via and not enabled(settings, via, is_configured):
         return False                      # its carrier is off: nothing to ride
     return bool((settings.get("egresses") or {}).get(ident, {}).get("enabled")) \
@@ -148,10 +278,11 @@ def socks(settings: dict, ident: str) -> tuple[str, int]:
         k = key_server(settings, ident) or {}
         return KEY_HOST, int(k.get("socks_port") or 0)
     own = settings.get(ident) if ident in ("adguard", "fptn") else None
-    c = CATALOG[ident]
+    c = fixed()[ident]
     if isinstance(own, dict):
         return own.get("socks_host", c["host"]), int(own.get("socks_port", c["port"]))
-    return c["host"], c["port"]
+    # A driver never set up has no address yet; nothing listens at port 0.
+    return c["host"] or "127.0.0.1", int(c["port"] or 0)
 
 
 def outbound(settings: dict, ident: str) -> dict:
@@ -257,7 +388,63 @@ def clean_params(ident: str, data: dict) -> dict:
                 raise ValueError("anti-DPI: да или нет")
             out["anti_dpi"] = data["anti_dpi"]
         return out
+    m = drivers().get(ident)
+    if m and plain_inputs(m):
+        return _clean_driver_params(m, data)
     raise ValueError("У этого выхода нет отдельных параметров")
+
+
+def plain_inputs(m: dict) -> list[dict]:
+    """
+    The inputs the page edits as parameters (kept in settings.json). Inputs
+    with a file of their own are left where an older Shunt kept them --
+    FPTN's server is chosen on its own page and written to fptn-server.
+    """
+    return [i for i in m.get("inputs", []) if not stored(i) and "file" not in i]
+
+
+def _clean_driver_params(m: dict, data: dict) -> dict:
+    """
+    Parameters of any driver, by its inputs. Only the keys sent are returned;
+    None (or "") means back to the driver's default.
+    """
+    by_key = {i["key"]: i for i in plain_inputs(m)}
+    out = {}
+    for k, v in data.items():
+        inp = by_key.get(k)
+        if inp is None:
+            raise ValueError("У этого выхода нет параметра %s" % k)
+        name = inp.get("label") or k
+        t = inp["type"]
+        if v is None or v == "":
+            out[k] = None
+        elif t == "text":
+            if not isinstance(v, str) or len(v) > 500 or "\n" in v:
+                raise ValueError("%s: одна строка, не длиннее 500 знаков" % name)
+            out[k] = v.strip()
+        elif t == "int":
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                raise ValueError("%s — целое число" % name) from None
+            if ("min" in inp and v < inp["min"]) or ("max" in inp and v > inp["max"]):
+                raise ValueError("%s: от %s до %s" % (name, inp.get("min", "…"), inp.get("max", "…")))
+            out[k] = v
+        elif t == "bool":
+            if not isinstance(v, bool):
+                raise ValueError("%s: да или нет" % name)
+            out[k] = v
+        elif t == "choice":
+            if v not in inp["choices"]:
+                raise ValueError("%s: одно из %s" % (name, ", ".join(inp["choices"])))
+            out[k] = v
+        elif t == "json":
+            if len(json.dumps(v)) > 20000:
+                raise ValueError("%s: слишком большое значение" % name)
+            out[k] = v
+        else:
+            raise ValueError("%s не задаётся как параметр" % name)
+    return out
 
 
 def params(settings: dict, ident: str) -> dict:
