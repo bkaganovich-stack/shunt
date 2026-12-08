@@ -12,17 +12,15 @@ UNITS="shunt.service shunt-web.service shunt-dohproxy.service shunt-health.servi
 # The cascade egresses are instances of one template, one per exit the cascade
 # server has issued a configuration for; an exit with no configuration has
 # nothing to run and stays out of the list.
+# Every cascade egress now runs as a driver; shunt-egress@ remains only for
+# a downgrade's sake until step 4 removes it.
 EGRESSES=""
-for n in amnezia; do
-    [ -n "$(ls -A "/opt/shunt/config/egress/$n" 2>/dev/null)" ] || continue
-    EGRESSES="$EGRESSES shunt-egress@$n.service"
-done
 # Egresses that run as drivers (egress_run.py, shunt-driver@). Each moved off
 # shunt-egress@ in its own release; MIGRATED lists them, and the first
 # install that has them takes over the old unit's state (below).
 # Their enablement is the user's (the egress page enables or disables them)
 # and is never forced here; the ones running are restarted on upgrade (below).
-MIGRATED="trusttunnel"
+MIGRATED="trusttunnel amnezia"
 UNITS="$UNITS$EGRESSES"
 
 # Units the package must keep out of the way. Both exist for the same reason:

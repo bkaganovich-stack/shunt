@@ -1,0 +1,29 @@
+{
+  "id": "amnezia",
+  "label": "AmneziaWG (свой каскад)",
+  "kind": "tun",
+  "contract": 1,
+  "client": {
+    "exec": ["{bin}/amneziawg-go", "awg0"],
+    "env": {"WG_PROCESS_FOREGROUND": "1"},
+    "ready": {"interface": "awg0", "timeout": 10},
+    "capabilities": ["CAP_NET_ADMIN"],
+    "devices": ["/dev/net/tun"]
+  },
+  "runtime_dirs": ["amneziawg"],
+  "adapter": {
+    "exec": ["{driver}/adapter", "{bin}", "{cred}", "{run}"],
+    "in_namespace": true,
+    "when": "after",
+    "capabilities": ["CAP_NET_ADMIN"]
+  },
+  "routing": "runner",
+  "endpoints": "adapter",
+  "inputs": [
+    {"key": "conf", "file": "awg.conf", "type": "file", "secret": true, "required": true,
+     "label": "Конфигурация клиента (awg.conf)"},
+    {"key": "mtu", "type": "int", "min": 1280, "max": 1500, "label": "MTU"},
+    {"key": "i1", "type": "json", "label": "I1 (сигнатура первого пакета)"}
+  ],
+  "health": {"extra": ["{bin}/awg", "show", "awg0", "latest-handshakes"]}
+}

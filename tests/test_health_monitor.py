@@ -323,7 +323,7 @@ class TestCheckAwg:
         st = hm.check_awg(st, self.NOW + 60)               # too soon for more
         assert self._acts(calls) == []
         st = hm.check_awg(st, self.NOW + hm.AWG_STALE_SEC)
-        assert self._acts(calls) == [("systemctl", "restart", "shunt-egress@amnezia")]
+        assert self._acts(calls) == [("systemctl", "restart", "shunt-driver@amnezia")]
         calls.clear()
         hm.check_awg(st, self.NOW + 2 * hm.AWG_STALE_SEC)   # restarts are rationed
         assert self._acts(calls) == []

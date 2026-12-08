@@ -31,13 +31,13 @@ EGRESS_DIR = Path("/opt/shunt/config/egress")
 CATALOG = {
     "adguard":     {"label": "AdGuard VPN", "host": "127.0.0.1", "port": 1081},
     "amnezia":     {"label": "AmneziaWG (свой каскад)", "host": "192.168.244.6", "port": 1083,
-                    "unit": "shunt-egress@amnezia.service"},
+                    "unit": "shunt-driver@amnezia.service"},
     "trusttunnel": {"label": "TrustTunnel (свой каскад)", "host": "192.168.244.10", "port": 1084,
                     "unit": "shunt-driver@trusttunnel.service"},
     "fptn":        {"label": "FPTN", "host": "192.168.244.2", "port": 1082,
                     "unit": "shunt-fptn-egress.service"},
     # Cloudflare WARP on the Miami server, reached through the AmneziaWG tunnel:
-    # a second inbound on its bridge (egress-netns.sh) leads to the relay on
+    # a second inbound on its bridge (the "warp" port driver) leads to the relay on
     # the cascade link. Added 2026-10-20, when Google began placing the
     # NetGrid address -- and AdGuard's Atlanta one -- in Russia and Gemini
     # refused both, while a Cloudflare address in Miami stayed American.

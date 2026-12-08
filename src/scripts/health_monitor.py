@@ -71,6 +71,7 @@ ACCESS_LOG      = BASE / "logs" / "access.log"
 # client sends from, as the host sees it on the veth.
 EGRESS_SOURCES  = {"amnezia": "192.168.244.6", "trusttunnel": "192.168.244.10"}
 AWG             = ["ip", "netns", "exec", "amnezia", "/opt/shunt/egress/bin/awg"]
+AWG_UNIT        = "shunt-driver@amnezia"   # egress_run.py since 2.34.0~beta6
 AWG_STALE_SEC   = 180    # WireGuard re-handshakes every 2 min while it talks
 AWG_RESTART_GAP = 900    # at most one restart per 15 min
 ACCESS_MAX      = 200 * 1024 * 1024   # bytes (actual blocks) before rotation
@@ -496,14 +497,14 @@ def check_awg(state: dict, now: float | None = None) -> dict:
     reaches the internet -- a dead WAN is not the tunnel's fault.
     """
     now = now or time.time()
-    if not svc_active("shunt-egress@amnezia"):
+    if not svc_active(AWG_UNIT):
         state.pop("awg_stale", None)
         return state
     age = awg_handshake_age(now)
     if age is not None and age <= AWG_STALE_SEC:
         state.pop("awg_stale", None)
         return state
-    if unit_up_for("shunt-egress@amnezia") < AWG_STALE_SEC:
+    if unit_up_for(AWG_UNIT) < AWG_STALE_SEC:
         return state                      # just started: give it its first handshake
     if not reaches_internet():
         return state
@@ -514,8 +515,8 @@ def check_awg(state: dict, now: float | None = None) -> dict:
         run("conntrack", "-D", "-s", EGRESS_SOURCES["amnezia"])
         state["awg_stale"] = now
     elif now - stale >= AWG_STALE_SEC and now - float(state.get("awg_restart_at") or 0) >= AWG_RESTART_GAP:
-        log("AUTO-FIX: AmneziaWG still silent -> restart shunt-egress@amnezia")
-        run("systemctl", "restart", "shunt-egress@amnezia", timeout=120)
+        log("AUTO-FIX: AmneziaWG still silent -> restart %s" % AWG_UNIT)
+        run("systemctl", "restart", AWG_UNIT, timeout=120)
         state["awg_restart_at"] = now
         state["awg_stale"] = now
     return state

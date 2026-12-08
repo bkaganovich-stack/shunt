@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.34.0~beta5"
+VERSION = "2.34.0~beta6"
 
 # ── Bootstrap db + features (import before app creation) ─────────────────────
 import db as _db
@@ -3533,9 +3533,9 @@ def _unit_state(unit: str) -> str:
 # have a veth to their namespace, whose host side sends what goes out (tx) and
 # receives what comes back (rx). A key egress is xray's own outbound and has
 # neither. Drivers (egress_run.py) name their host-side veth vd<slot>:
-# TrustTunnel's is vd2. Until 2.32 only AdGuard was counted, and the diagnostics page said
+# AmneziaWG's (and WARP's, on its bridge) is vd1, TrustTunnel's vd2. Until 2.32 only AdGuard was counted, and the diagnostics page said
 # "not a byte" for as long as the house rode the cascade.
-_EGRESS_IFACE = {"amnezia": "veg-am", "warp": "veg-am", "trusttunnel": "vd2", "fptn": "veth-fptn"}
+_EGRESS_IFACE = {"amnezia": "vd1", "warp": "vd1", "trusttunnel": "vd2", "fptn": "veth-fptn"}
 
 
 def _egress_counter(settings: dict) -> dict:

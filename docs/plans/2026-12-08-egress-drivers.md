@@ -400,6 +400,27 @@ probes again, going back by itself if an egress that answered stops answering;
   its enabled and running state; `shunt-driver@` has `Conflicts=` with the
   old instance so the two never build the same namespace at once.
 
+### Corrections from step 3 (AmneziaWG and WARP)
+
+- `client.env`: amneziawg-go forks into the background unless
+  `WG_PROCESS_FOREGROUND=1`; systemd must see the process it started.
+- `runtime_dirs`: amneziawg-go puts its control socket in
+  `/run/amneziawg`, and `awg` (in the adapter, and in the health monitor's
+  handshake check) looks for it there. The client and adapter units both get
+  `RuntimeDirectory=`, so the directory is theirs, not root's; setup removes
+  a real directory left by the old root-run unit, which would otherwise
+  shadow it.
+- AmneziaWG's adapter runs `after` the client: the interface must exist
+  before `awg setconf`. It gets only `CAP_NET_ADMIN`, the keys come as a
+  credential and the file handed to `awg` is deleted at once.
+- Input type `json`: the I1 signature packet is an object
+  (`{"enabled", "value"}`), passed through as the interface stores it.
+- `port.fallback`: WARP on AmneziaWG falls back to TrustTunnel's WARP port.
+  The bridge gives the `via` outbound an observatory and a balancer whose
+  `fallbackTag` is the other driver's port, as egress-netns.sh's
+  `relay-awg`/`relay-tt` pair did; fail-closed lets exactly that one
+  host:port through.
+
 ## Tests
 
 - Manifest validation: every field, unknown fields refused, placeholders

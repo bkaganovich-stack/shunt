@@ -1,3 +1,23 @@
+shunt (2.34.0~beta6) unstable; urgency=low
+
+  * AmneziaWG runs as a driver (step 3 of the egress-drivers plan):
+    shunt-driver@amnezia instead of shunt-egress@amnezia, same address and
+    port (192.168.244.6:1083), same bridge (the tests hold it against
+    egress-netns.sh's). amneziawg-go runs sandboxed in the namespace with
+    only CAP_NET_ADMIN and /dev/net/tun; the adapter hands it the keys with
+    awg setconf after the interface is up and deletes the file. The
+    install moves the old unit's state over, as for TrustTunnel.
+  * WARP is the "warp" port driver on AmneziaWG's bridge, at the same
+    192.168.244.6:1086, falling back to TrustTunnel's WARP port when the
+    relay is unreachable through AmneziaWG.
+  * Contract: a client may set environment variables ("env"); a driver may
+    ask for runtime directories its client and adapter share
+    ("runtime_dirs"); an input may be JSON; a port with a via may name a
+    fallback port on another driver.
+  * The health monitor restarts shunt-driver@amnezia.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 17:22:16 +0300
+
 shunt (2.34.0~beta5) unstable; urgency=low
 
   * Upgrades keep drivers running: prerm stops them only when the package
