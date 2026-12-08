@@ -114,7 +114,9 @@ beta)   # $1: the beta package
     [ -n "$(kept)" ] || { echo "no kept release -- refusing to install a beta without a way back" >&2; exit 1; }
     before=$(probe); echo "before:"; echo "$before" | sed 's/^/  /'
     echo "== installing $(dpkg-deb -f "$1" Version)"
-    if ! DEBIAN_FRONTEND=noninteractive apt-get -y -q install --allow-downgrades "$1" >/dev/null; then
+    # --reinstall: a rebuilt beta keeps its version number, and without it apt
+    # reports "already the newest version" and installs nothing (2026-12-08).
+    if ! DEBIAN_FRONTEND=noninteractive apt-get -y -q install --reinstall --allow-downgrades "$1" >/dev/null; then
         echo "install failed"; to_release; exit 1
     fi
     rm -f "$1"
