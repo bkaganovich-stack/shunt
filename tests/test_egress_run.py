@@ -1090,3 +1090,16 @@ class TestFptnMigration:
     def test_inputs_are_linked_to_where_the_page_writes(self):
         assert 'ln -sfn /etc/fptn-client/token "$BASE/config/egress/fptn/token"' in self.post
         assert 'ln -sfn ../../fptn-server "$BASE/config/egress/fptn/server"' in self.post
+
+    def test_inputs_are_linked_only_after_a_migration_moved_the_config(self):
+        # mv $OLD/config $BASE/config into an existing $BASE/config would
+        # land in $BASE/config/config (Codex, PR #20).
+        assert self.post.index('mv "$OLD/config"') < self.post.index('install -d -m 700 "$BASE/config/egress/fptn"')
+
+
+def test_clone_stops_fptn_by_both_names():
+    clone = (ROOT / "packaging/shunt-clone.sh").read_text()
+    i = clone.index("for u in shunt-agwatch.timer")
+    block = clone[i:clone.index("done'", i)]
+    assert "shunt-driver@fptn.service" in block and "shunt-fptn-egress.service" in block
+    assert 'systemctl disable --now "$u"' in block and 'systemctl mask "$u"' in block
