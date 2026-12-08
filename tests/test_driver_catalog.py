@@ -96,6 +96,20 @@ class TestCatalog:
         assert "demo" not in eg.CATALOG
         assert "demo" not in eg.order({"egress_order": ["demo", "adguard"]})
 
+    def test_a_replaced_manifest_is_read_again(self, world):
+        assert eg.CATALOG["demo"]["label"] == "Демо-выход"
+        f = world.drivers / "demo" / "driver.json"
+        f.write_text(json.dumps(dict(DEMO, label="Новое имя"), ensure_ascii=False))
+        os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 1_000_000_000))
+        assert eg.CATALOG["demo"]["label"] == "Новое имя"
+
+    def test_a_driver_whose_manifest_comes_after_its_directory_appears(self, world):
+        (world.drivers / "late").mkdir()
+        assert "late" not in eg.CATALOG
+        (world.drivers / "late" / "driver.json").write_text(
+            json.dumps(dict(DEMO, id="late", label="Поздний"), ensure_ascii=False))
+        assert eg.CATALOG["late"]["label"] == "Поздний"
+
     def test_a_broken_manifest_is_skipped_not_fatal(self, world):
         (world.drivers / "broken").mkdir()
         (world.drivers / "broken" / "driver.json").write_text("{")

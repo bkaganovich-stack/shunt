@@ -66,11 +66,11 @@ def _drivers_root() -> Path:
     return _HERE.parent.parent / "drivers"       # a checkout: <repo>/drivers
 
 
-def _mtime(p: Path) -> float:
+def _mtime(p: Path) -> int:
     try:
-        return p.stat().st_mtime
+        return p.stat().st_mtime_ns
     except OSError:
-        return 0.0
+        return 0
 
 
 def _slot(r, ident: str):
@@ -93,10 +93,14 @@ def drivers() -> dict:
     """Installed, user-facing drivers by id: their manifests, as validated by the runner."""
     r = _runner()
     root = _drivers_root()
-    key = (str(root), _mtime(root))
+    # Keyed on every manifest, not on the directory: replacing a driver.json
+    # changes only its own times, and a driver whose directory appeared before
+    # its manifest must show up once the manifest is written.
+    manifests = sorted(root.glob("*/driver.json"))
+    key = (str(root), tuple((str(d), _mtime(d)) for d in manifests))
     if _CACHE.get("drivers_key") != key:
         found = {}
-        for d in sorted(root.glob("*/driver.json")):
+        for d in manifests:
             try:
                 m = r.load(d.parent.name, root)
             except r.Invalid:
