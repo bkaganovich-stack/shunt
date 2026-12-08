@@ -429,7 +429,7 @@ class TestPackaging:
         assert "/etc/needrestart/conf.d/shunt.conf" in build.split("CONFFILES=", 1)[1].split('"', 2)[1]
 
     def test_fail_closed_plumbing_untouched(self):
-        for f in ("src/scripts/egress-netns.sh", "src/scripts/iptables.sh"):
+        for f in ("src/scripts/egress_run.py", "src/scripts/iptables.sh"):
             text = (ROOT / f).read_text()
             assert "shunt-ra" not in text and "remote_access" not in text
 

@@ -14,11 +14,11 @@ what there is now.
 
 | id | What it is | SOCKS address | Run by | Client comes from |
 |---|---|---|---|---|
-| `amnezia` | AmneziaWG 2.0 to the own cascade (Riga → Miami) | `192.168.244.6:1083` | `shunt-egress@amnezia.service` | `shunt-egress-bin` |
-| `trusttunnel` | TrustTunnel to the same cascade | `192.168.244.10:1084` | `shunt-egress@trusttunnel.service` | `shunt-egress-bin` |
+| `amnezia` | AmneziaWG 2.0 to the own cascade (Riga → Miami) | `192.168.244.6:1083` | `shunt-driver@amnezia.service` | `shunt-egress-bin` |
+| `trusttunnel` | TrustTunnel to the same cascade | `192.168.244.10:1084` | `shunt-driver@trusttunnel.service` | `shunt-egress-bin` |
 | `warp` | Cloudflare WARP on the cascade's Miami server | `192.168.244.6:1086` | rides `amnezia`, no unit of its own | the cascade server |
 | `adguard` | AdGuard VPN CLI | `127.0.0.1:1081` | `adguardvpn.service` | installed by hand |
-| `fptn` | FPTN | `192.168.244.2:1082` | `shunt-fptn-egress.service` | installed by hand |
+| `fptn` | FPTN | `192.168.244.2:1082` | `shunt-driver@fptn.service` | installed by hand |
 | `key-<id>` | a Shadowsocks, VLESS, VMess or Trojan key | `127.0.0.1:11001` and up | xray itself | nothing to install |
 
 On this gateway, as of 2026-11-18, the order is
@@ -92,7 +92,7 @@ I1, TrustTunnel's protocol and anti-DPI) live in `settings.json` and are
 applied over the file each time the egress starts, so a re-issued
 configuration does not drop them.
 
-**Startup.** `egress-netns.sh` waits up to 75 seconds for a default route and
+**Startup.** The driver runner (`egress_run.py`, which replaced `egress-netns.sh`) waits up to 75 seconds for a default route and
 refuses to start without one. On 2026-10-22, after a power cut, AmneziaWG came
 up before the provider's DHCP answered, its first packets left un-NATed, and
 conntrack kept that flow alive for nine hours. It then waits up to 60 seconds
@@ -252,8 +252,13 @@ Known on this gateway, none of it Shunt's to fix:
 
 Switched off on this gateway. By October its server no longer answered from
 Russia (see 2.32.7 in `debian-changelog`). It stays documented because the package still runs it when it is
-switched on. When on, it runs inside a network namespace under
-`shunt-fptn-egress.service`. Version on the gateway:
+switched on. When on, it runs as a driver (`drivers/fptn`, since 2.34.0~beta7) inside a
+network namespace under `shunt-driver@fptn.service`. Its client runs as root,
+because it refuses to run as anything else, but with only `CAP_NET_ADMIN`, a
+read-only system and root's secrets hidden (`drivers/fptn/README.md`). On
+2026-12-08 the client's default bypass method got no answer from any server
+and `obfuscation` connected at once, so that is the driver's default. Version
+on the gateway:
 
     fptn-client-cli 0.4.6   sha256 530aeae7702bc7df73fa2e6cd27a5f5113e4976be6ebc36dc22bf6a4c9c7c339
 
@@ -269,8 +274,8 @@ Three things the package does on FPTN's behalf:
   runs the client inside a namespace instead, so the host's resolver is
   untouched and the SOCKS port is reachable at `192.168.244.2:1082` over a
   veth pair.
-- **`shunt-fptn-egress.service` is enabled only when `fptn.enabled` is set in
-  `settings.json`.** Until 2.32.7 every upgrade enabled it again, and for three
+- **`shunt-driver@fptn.service` (until 2.34.0~beta7 `shunt-fptn-egress`) is
+  enabled only when `fptn.enabled` is set in `settings.json`.** Until 2.32.7 every upgrade enabled it again, and for three
   weeks the client retried a dead server every ten minutes while the page
   showed FPTN as off.
 - **`fptn-resolv-heal.service` runs before the network comes up.** When a

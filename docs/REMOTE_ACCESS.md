@@ -96,7 +96,7 @@ ladder starts again from the top.
 **Fail-closed is untouched.** Through an egress the ssh is an ordinary SOCKS
 client: one outbound TCP flow from the host to the server, the same as any
 probe. Nothing listens in a namespace, no namespace rule changes, and
-`egress-netns.sh` and `iptables.sh` are not modified. If the egress's tunnel
+the driver runner (`egress_run.py`) and `iptables.sh` are not modified. If the egress's tunnel
 is down the connect fails, as it should, and the next rung is tried.
 
 ## The health check is end to end

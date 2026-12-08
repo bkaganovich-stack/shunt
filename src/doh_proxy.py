@@ -13,9 +13,9 @@ UP  = [("1.1.1.1", "/dns-query"), ("1.0.0.1", "/dns-query")]
 CTX = ssl.create_default_context()
 LISTEN = [("127.0.0.1", 53), ("127.0.0.1", 5053)]
 
-# fptn-egress.sh GENERATES the namespace variant of this file by rewriting the
-# LISTEN line above and nothing else, so everything below is inherited by a
-# second resolver serving the tunnel's own namespace. It must not record names:
+# Until 2.34 fptn-egress.sh GENERATED a namespace variant of this file by
+# rewriting the LISTEN line above and nothing else, so everything below was
+# inherited by a second resolver serving the tunnel's own namespace. It must not record names:
 # it never sees a household query, and since both share a filesystem its empty
 # map overwrote the real one every thirty seconds. should_record() decides from
 # the listen address, which is the one thing the generator does change.

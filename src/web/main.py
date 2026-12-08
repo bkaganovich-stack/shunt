@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.34.0~beta6"
+VERSION = "2.34.0~beta7"
 
 # ── Bootstrap db + features (import before app creation) ─────────────────────
 import db as _db
@@ -3131,7 +3131,7 @@ def _fptn_servers() -> tuple[dict, str]:
             "regular": [n for n in names if "premium" not in n.lower()]}, "token"
 # Renamed with everything else on Sep 5; the old name no longer resolves, so the
 # page read "inactive" and a server change never restarted the client.
-FPTN_UNIT = "shunt-fptn-egress"
+FPTN_UNIT = "shunt-driver@fptn"
 FPTN_TOKEN = Path("/etc/fptn-client/token")
 # What the vendor's bot hands out: "fptn:" or "fptnb:" and base64. Anything else
 # pasted here (a chat message, a link) would only make the client fail to log in.
@@ -3533,9 +3533,9 @@ def _unit_state(unit: str) -> str:
 # have a veth to their namespace, whose host side sends what goes out (tx) and
 # receives what comes back (rx). A key egress is xray's own outbound and has
 # neither. Drivers (egress_run.py) name their host-side veth vd<slot>:
-# AmneziaWG's (and WARP's, on its bridge) is vd1, TrustTunnel's vd2. Until 2.32 only AdGuard was counted, and the diagnostics page said
+# FPTN's is vd0, AmneziaWG's (and WARP's, on its bridge) vd1, TrustTunnel's vd2. Until 2.32 only AdGuard was counted, and the diagnostics page said
 # "not a byte" for as long as the house rode the cascade.
-_EGRESS_IFACE = {"amnezia": "vd1", "warp": "vd1", "trusttunnel": "vd2", "fptn": "veth-fptn"}
+_EGRESS_IFACE = {"amnezia": "vd1", "warp": "vd1", "trusttunnel": "vd2", "fptn": "vd0"}
 
 
 def _egress_counter(settings: dict) -> dict:

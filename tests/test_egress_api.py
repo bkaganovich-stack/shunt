@@ -164,7 +164,7 @@ def test_adguard_and_fptn_switch_here_too(api):
     client, state, runs, applied, _ = api
     r = client.put("/api/egresses", json={"enabled": {"fptn": False}})
     assert r.status_code == 200 and state["fptn"]["enabled"] is False
-    assert ["systemctl", "disable", "--now", "shunt-fptn-egress.service"] in runs
+    assert ["systemctl", "disable", "--now", "shunt-driver@fptn.service"] in runs
     r = client.put("/api/egresses", json={"enabled": {"amnezia": True}})
     r = client.put("/api/egresses", json={"enabled": {"adguard": False}})
     assert r.status_code == 200 and state["adguard"]["enabled"] is False

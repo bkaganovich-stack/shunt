@@ -165,9 +165,9 @@ dst 'sudo systemctl mask fptn-client.service hostapd.service >/dev/null 2>&1 || 
 # will. Masked rather than disabled, because disabled still starts on request.
 echo "shunt-clone: masking the paths that would start egress by themselves"
 dst 'sudo systemctl disable --now shunt-agwatch.timer shunt-agwatch.service \
-        shunt-health.service shunt-fptn-egress.service >/dev/null 2>&1 || true
+        shunt-health.service shunt-driver@fptn.service >/dev/null 2>&1 || true
      sudo systemctl mask shunt-agwatch.timer shunt-agwatch.service \
-        shunt-health.service shunt-fptn-egress.service >/dev/null 2>&1 || true'
+        shunt-health.service shunt-driver@fptn.service >/dev/null 2>&1 || true'
 
 # Streamed host to host. Nothing touches this machine's disk, which matters
 # because two of these files are credentials.
@@ -225,11 +225,11 @@ echo "  be connected from two machines, and the one that is connected is carryin
 echo "  the house. At cutover, in this order:"
 echo
 echo "    1. move the ISP cable and the USB LAN adapter to the new box"
-echo "    2. on the OLD box:  sudo systemctl disable --now adguardvpn shunt-fptn-egress"
+echo "    2. on the OLD box:  sudo systemctl disable --now adguardvpn shunt-driver@fptn"
 echo "    3. on the NEW box:  sudo shunt-setup            # names ITS interfaces"
 echo "    4. on the NEW box:  sudo systemctl unmask shunt-agwatch.timer \\"
 echo "                            shunt-agwatch.service shunt-health.service \\"
-echo "                            shunt-fptn-egress.service"
+echo "                            shunt-driver@fptn.service"
 echo "    5. on the NEW box:  sudo systemctl enable --now adguardvpn \\"
-echo "                            shunt-fptn-egress shunt-health shunt-agwatch.timer"
+echo "                            shunt-driver@fptn shunt-health shunt-agwatch.timer"
 echo "    6. open the web interface and check the dashboard measures, not assumes"

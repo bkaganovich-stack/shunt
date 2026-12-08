@@ -9,8 +9,8 @@ data: a list in settings, edited on the page, and the fallback loop walks it.
 
 Every egress looks the same from here: a plain SOCKS address. AdGuard's CLI
 listens on loopback; FPTN, AmneziaWG and TrustTunnel each live in a network
-namespace behind a bridge on its veth address (fptn-egress.sh,
-egress-netns.sh). That uniformity is deliberate -- probes, xray and the
+namespace behind a bridge on its veth address (egress drivers,
+egress_run.py). That uniformity is deliberate -- probes, xray and the
 watchdog all speak to "the tunnel" the same way, whichever one it is.
 
 Key-based servers (ss://, vless://, vmess://, trojan://) are egresses too, one
@@ -35,7 +35,7 @@ CATALOG = {
     "trusttunnel": {"label": "TrustTunnel (свой каскад)", "host": "192.168.244.10", "port": 1084,
                     "unit": "shunt-driver@trusttunnel.service"},
     "fptn":        {"label": "FPTN", "host": "192.168.244.2", "port": 1082,
-                    "unit": "shunt-fptn-egress.service"},
+                    "unit": "shunt-driver@fptn.service"},
     # Cloudflare WARP on the Miami server, reached through the AmneziaWG tunnel:
     # a second inbound on its bridge (the "warp" port driver) leads to the relay on
     # the cascade link. Added 2026-10-20, when Google began placing the

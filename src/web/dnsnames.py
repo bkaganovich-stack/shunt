@@ -217,8 +217,9 @@ def should_record(listen: list) -> bool:
     """
     Whether the resolver with these listen addresses should record names.
 
-    `fptn-egress.sh` GENERATES the namespace variant of doh_proxy.py by
-    rewriting its LISTEN line and nothing else, so every change to that file is
+    Until 2.34 `fptn-egress.sh` GENERATED a namespace variant of doh_proxy.py
+    by rewriting its LISTEN line and nothing else (FPTN's driver needs no
+    resolver and the variant is gone, but the rule stays for any copy), so every change to that file is
     inherited by a second resolver serving the tunnel's own namespace. That one
     must not record: it never sees a household query, its map is therefore
     always empty, and both processes share a filesystem -- so its empty map

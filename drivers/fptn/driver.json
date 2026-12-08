@@ -1,0 +1,33 @@
+{
+  "id": "fptn",
+  "label": "FPTN",
+  "kind": "tun",
+  "contract": 1,
+  "client": {
+    "exec": ["{driver}/client", "{cred}"],
+    "ready": {"interface": "fptn0", "timeout": 60},
+    "capabilities": ["CAP_NET_ADMIN"],
+    "devices": ["/dev/net/tun"],
+    "root": true
+  },
+  "log_dirs": ["fptn"],
+  "routing": "client",
+  "endpoints": "any",
+  "dns": {"client": "none", "bridge": "172.20.0.1"},
+  "inputs": [
+    {"key": "token", "type": "file", "secret": true, "required": true,
+     "label": "Токен доступа (fptn:… или fptnb:…)"},
+    {"key": "server", "type": "text", "file": "server", "default": "USA-2",
+     "label": "Сервер"},
+    {"key": "bypass", "type": "choice", "default": "obfuscation",
+     "choices": ["obfuscation", "sni-spoofing-yandex-26-4", "sni-spoofing-chrome-149",
+                 "sni-spoofing-firefox-151", "sni-spoofing-safari-26-5"],
+     "label": "Способ обхода блокировок"}
+  ],
+  "component": {
+    "name": "fptn-client-cli",
+    "version": ["/usr/bin/fptn-client-cli", "--version"],
+    "source": {"kind": "apt", "package": "fptn-client-cli"}
+  },
+  "health": {"extra": null}
+}

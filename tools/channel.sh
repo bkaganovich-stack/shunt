@@ -75,9 +75,15 @@ to_release() {
     # The release's postinst restarts only what runs, and its unit for a
     # moved egress does not run yet: bring each back under its old unit.
     for id in $MOVED; do
-        if [ -f "/lib/systemd/system/shunt-egress@.service" ]; then
-            systemctl enable --now "shunt-egress@$id.service" >/dev/null 2>&1 || true
-            echo "back on shunt-egress@$id"
+        # FPTN's release unit is its own; the others are shunt-egress@ instances.
+        case "$id" in
+            fptn) u=shunt-fptn-egress.service ;;
+            *)    u="shunt-egress@$id.service" ;;
+        esac
+        case "$u" in shunt-egress@*) f=/lib/systemd/system/shunt-egress@.service ;; *) f="/lib/systemd/system/$u" ;; esac
+        if [ -f "$f" ]; then
+            systemctl enable --now "$u" >/dev/null 2>&1 || true
+            echo "back on $u"
         fi
     done
     echo "installed: $(dpkg-query -W -f '${Version}' shunt)"
