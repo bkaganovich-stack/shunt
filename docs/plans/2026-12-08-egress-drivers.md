@@ -102,8 +102,9 @@ stays as it is.
 Field by field:
 
 - **`client.exec`** — the command, with placeholders the runner fills in:
-  `{bin}` (the component store's `current`), `{cfg}` (the user's inputs,
-  root-only), `{run}` (the adapter's output, per start). No shell: an argv list.
+  `{bin}` (the component store's `current`), `{cred}` (this driver's own
+  input files, handed over by systemd — see **Secrets**), `{run}` (the
+  adapter's output, per start). No shell: an argv list.
 - **`client.ready`** — what "started" means: an `interface` that exists and is
   up, or a `listen` address that accepts. The runner waits for it before the
   bridge starts, then treats losing it as the egress dying.
@@ -140,7 +141,8 @@ rejects the wg-quick keys; the TrustTunnel wizard produces a client that would
 take the default route. Today that translation is Python in
 `egress_config.py`; for a driver it is the `adapter`:
 
-- input: `{cfg}` (read-only) and the driver's inputs as JSON on stdin;
+- input: `{cred}` (this driver's input files, read-only) and the driver's
+  inputs as JSON on stdin;
 - output: files in `{run}`, and on stdout a few `KEY=value` facts
   (`ADDRESS`, `MTU`, `ENDPOINTS`, `DNS`) the runner uses for routing;
 - runs sandboxed like the client, with no network by default. An adapter
@@ -194,12 +196,38 @@ gets:
 - `DynamicUser=yes` and only the capabilities and devices the manifest names
   (`CapabilityBoundingSet=`, `DeviceAllow=`);
 - `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`,
-  `ReadOnlyPaths={cfg}`, `ReadWritePaths={run}`, `NoNewPrivileges=yes`,
-  `RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK`.
+  `NoNewPrivileges=yes`, `RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK`;
+- `InaccessiblePaths=/opt/shunt/config` — the config tree is not readable at
+  all; the driver's own inputs arrive as credentials (below).
 
 So a driver's client cannot read the house's settings, other egresses'
 secrets, or the gateway's keys, and cannot reach the host network except
 through its own namespace — a real limit, unlike today's root process.
+
+### Secrets
+
+The inputs stay where they are kept today: `/opt/shunt/config/egress/<id>/`,
+directory `0700`, files `0600`, root (`main.py` writes them so). A sandboxed
+dynamic user cannot read that, and must not be made able to: loosening the
+modes would expose every driver's secrets to every other. So the runner hands
+each unit only its own driver's files with systemd credentials:
+
+- the adapter and client units get one `LoadCredential=<key>:/opt/shunt/config/egress/<id>/<file>`
+  per `file`/`secret` input of their own driver, and the non-file inputs as
+  one JSON credential;
+- systemd, as root, copies them into the unit's private
+  `$CREDENTIALS_DIRECTORY`, readable only by that unit's user and gone when
+  the unit stops; `{cred}` is that directory;
+- another driver's credentials are never named in this unit, so they are not
+  reachable from it even by mistake.
+
+`{run}` is the hand-off between adapter and client: a `RuntimeDirectory=`
+(`0700`) owned by the driver's user. Adapter and client units of one driver
+share that user (`DynamicUser=yes` with the same `User=shunt-<id>`, which
+systemd maps to one uid while either runs), so what the adapter writes there —
+AmneziaWG's private key in `setconf.conf`, the TrustTunnel client config — the
+client can read and no other driver can. The bridge runs as its own user and
+gets no credentials at all.
 
 ### Addresses
 
@@ -216,9 +244,22 @@ bypass already covers it.
 
 `CATALOG` in `egresses.py` stops being a literal: it is built from the
 installed drivers (label, slot address and port, unit, `via` for `port`
-kinds). Everything that already goes through `egresses.py` — the order, the
-fallback loop, the probes, `house_egress()` in the health monitor, profile
-pins — picks drivers up with no change.
+kinds).
+
+That alone does not get a new driver into the fallback loop. `order()` makes
+the saved order whole only from `DEFAULT_ORDER` and key-based servers, so an
+installed driver absent from the saved order would never be a candidate,
+never probed and never chosen. So `order()` changes too: the ids it appends
+are every installed driver not yet in the saved order, signed ones first in
+install order, unsigned ones after them, always at the end and never ahead of
+anything the user placed. A newly installed driver is also disabled until the
+user enables it on the egress page (`enabled()` already requires a
+configuration to exist), so installing one never moves the house's traffic by
+itself.
+
+With that, everything else that goes through `egresses.py` — the fallback
+loop, the probes, `house_egress()` in the health monitor, profile pins —
+picks drivers up with no change.
 
 The interface's egress page lists drivers, draws each one's form from
 `inputs`, and shows its state (unit, `ready`, last probe, `health.extra`).
@@ -232,7 +273,7 @@ no special case. Checked one by one:
 |---|---|---|---|
 | AmneziaWG | `tun`, `routing: runner` | client `amneziawg-go awg0`; adapter = `split_awg`, plus `awg setconf` run by the adapter inside the namespace; endpoints from the adapter; `health.extra` = handshake age | the adapter needs the namespace (setconf configures `awg0`): adapters run in the namespace, with `CAP_NET_ADMIN` when the manifest asks for it |
 | TrustTunnel | `socks` | client listens on `127.0.0.1:1085` in the namespace; adapter = wizard + `tt_client`; the bridge forwards to it | none |
-| FPTN | `tun`, `routing: client` | client takes its own routes inside the namespace; server choice is a `choice` input | its bridge binds to the tunnel's address (`10.77.0.1`) so it dies with the tunnel; the generic bridge gets an optional `bind_interface` for that |
+| FPTN | `tun`, `routing: client` | client takes its own routes inside the namespace; server choice is a `choice` input; its bridge already listens on the veth address unbound, fail-closed by the uid rule, exactly as the runner's bridge does (both attempts at binding failed: no `CAP_NET_RAW` for `SO_BINDTODEVICE`, and the tunnel's scope-link route refuses a bound source — `fptn-egress.sh`) | name resolution: the root-run client reads the namespace's `/etc/netns/fptn/resolv.conf`, served by a DoH proxy on the host veth address (`fptn-ns-dns`), and the bridge resolves through the tunnel (`172.20.0.1`). The manifest gets `dns: {"client": "host-doh", "bridge": "<address>"}` and the runner provides both |
 | WARP | `port` on `amnezia` | second inbound with sniffing; fallback to TrustTunnel's WARP port | the fallback crosses bridges: a `port` declares `peers` (driver + port it may reach), and the runner opens exactly those, as `setup` does for WARP today |
 
 **AdGuard VPN is the exception, and stays one for now.** It runs on the host,
