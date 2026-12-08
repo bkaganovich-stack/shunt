@@ -1,0 +1,3 @@
+# The key that signs components/manifest.json (tools/manifest.py sign).
+# Its private half stays with the maintainer and never reaches a gateway.
+shunt-manifest namespaces="shunt-manifest" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIASI5oFLmvFMlzPxD7AeMBX4F6r1Rxea4MjRG9YMoOOi

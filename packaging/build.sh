@@ -40,7 +40,13 @@ for f in "$ROOT"/src/scripts/*; do
 done
 # The driver runner builds network namespaces and writes units; it is
 # root-only on the live system and stays that way in the package.
-chmod 750 "$P/opt/shunt/scripts/egress_run.py"
+chmod 750 "$P/opt/shunt/scripts/egress_run.py" "$P/opt/shunt/scripts/driver_store.py"
+# The key a signed component manifest must verify against (driver_store.py).
+# A build without one would ship a gateway that can never install a signed
+# driver, so it is not a build.
+grep -qv '^[[:space:]]*\(#\|$\)' "$ROOT/packaging/allowed_signers" \
+    || { echo "packaging/allowed_signers has no key" >&2; exit 1; }
+install -D -m 644 "$ROOT/packaging/allowed_signers" "$P/usr/share/shunt/allowed_signers"
 # Egress drivers (egress_run.py): manifests and READMEs are data; an adapter
 # and a client wrapper (FPTN's, which hands the client its token) are the
 # executable files a driver may carry.

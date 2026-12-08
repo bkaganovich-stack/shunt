@@ -691,6 +691,14 @@ code { background: var(--bg3); padding: 1px 6px; border-radius: 4px; font-family
       <!-- Connections: one card per VPN, moved to the servers tab by ui.js. -->
       <div id="conn-cards" class="conn-grid"><div class="card conn-loading">Загрузка подключений…</div></div>
 
+      <!-- Drivers from the signed component manifest (driver_store.py). -->
+      <div class="card" id="signed-drivers">
+        <div class="card-title">Дополнительные драйверы</div>
+        <p class="eg-lead">Новые виды подключений без обновления Shunt. Список подписан ключом Shunt: шлюз проверяет подпись и контрольную сумму и ставит только то, что в нём названо. Установленный драйвер выключен, пока вы не заполните его карточку и не включите его.</p>
+        <div id="signed-drivers-list" class="eg-list" aria-live="polite"><div class="eg-empty">Загрузка…</div></div>
+        <div class="btn-row"><button class="btn btn-secondary btn-sm" onclick="loadSignedDrivers(true)">Проверить</button><span class="conn-note" id="signed-drivers-note"></span></div>
+      </div>
+
     </div>
 
     <!-- ── PROFILE ────────────────────────────────────────────────────────── -->
@@ -1949,7 +1957,7 @@ function legacyShowPage(name, linkEl) {
 
   if (name === 'logs') { loadLogs(); if (currentLogTab === 'connections') loadConnections(); }
   if (name === 'geo') loadGeoInfo();
-  if (name === 'servers') loadConnections();
+  if (name === 'servers') { loadConnections(); loadSignedDrivers(); }
   if (name === 'discovered') loadDiscovered();
   if (name === 'settings') { loadAbout(); loadSnapshots(); loadTopology(); loadNetIfaces(); loadRemoteAccess(); }
   if (name === 'rules' && !window.shuntUI?.rulesDirty) loadRules();
@@ -4929,6 +4937,7 @@ function drvAccess(e) {
       <div class="conn-block-title">Доступ</div>
       ${rows}
       <p class="conn-hint">Хранится на шлюзе, доступно только root; на страницу не возвращается. Прежнее значение сохраняется рядом.</p>
+      ${d.signed ? `<p class="conn-hint">${escHtml(t('Драйвер установлен из подписанного списка, версия'))} ${escHtml(d.signed.version || '')}</p>` : ''}
     </div>`;
 }
 
@@ -4974,6 +4983,59 @@ function drvParamValues(e) {
     if (JSON.stringify(v) !== JSON.stringify(cur) && !(v === null && p[i.key] === undefined)) out[i.key] = v;
   }
   return out;
+}
+
+// ─── Drivers from the signed manifest ──────────────────────────────────────
+const SIGNED_STATE = {
+  available: ['Не установлен', 'Установить'],
+  update: ['Есть обновление', 'Обновить'],
+  current: ['Установлен', null],
+  package: ['Входит в Shunt', null],
+  local: ['Установлен вручную', null],
+  'needs-shunt': ['Нужна более новая версия Shunt', null],
+};
+
+async function loadSignedDrivers(refresh = false) {
+  const el = document.getElementById('signed-drivers-list'), note = document.getElementById('signed-drivers-note');
+  if (!el) return;
+  if (refresh) note.textContent = t('Проверяю…');
+  const d = await apiJ('GET', '/api/drivers/signed' + (refresh ? '?refresh=true' : ''));
+  if (!d) return;
+  note.textContent = d.error ? d.error : (d.serial ? t('Список №') + d.serial + ', ' + new Date(d.issued).toLocaleDateString(document.documentElement.lang || 'ru-RU') : '');
+  note.className = 'conn-note' + (d.error ? ' bad' : '');
+  if (!d.drivers.length) {
+    el.innerHTML = `<div class="eg-empty">${escHtml(t(d.serial ? 'Список пуст: сейчас дополнительных драйверов нет' : 'Список ещё не получен'))}</div>`;
+    return;
+  }
+  el.innerHTML = d.drivers.map(x => {
+    const [state, act] = SIGNED_STATE[x.state] || [x.state, null];
+    const ver = x.installed && x.installed !== x.version ? x.installed + ' → ' + x.version : x.version;
+    const need = x.state === 'needs-shunt' && x.requires ? ' (' + x.requires + ')' : '';
+    const btns = (act ? `<button class="btn btn-primary btn-sm" onclick="signedInstall('${x.id}')">${escHtml(t(act))}</button>` : '')
+      + (x.installed ? `<button class="btn btn-secondary btn-sm" onclick="signedRemove('${x.id}')">${escHtml(t('Удалить'))}</button>` : '');
+    return `<div class="override-row"><div class="override-label">${escHtml(x.label)} <span class="mono">${escHtml(ver)}</span>
+      <span class="conn-sub">${escHtml(t(state) + need)}${x.summary ? ' · ' + escHtml(x.summary) : ''}</span></div>
+      <div class="btn-row" style="margin-top:0">${btns}</div></div>`;
+  }).join('');
+}
+
+async function signedInstall(id) {
+  const note = document.getElementById('signed-drivers-note');
+  note.textContent = t('Скачиваю и проверяю…'); note.className = 'conn-note';
+  const r = await api('POST', '/api/drivers/' + id + '/install');
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { note.textContent = d.detail || t('Не удалось'); note.className = 'conn-note bad'; return; }
+  toast(t(d.updated ? 'Драйвер обновлён' : 'Драйвер установлен: заполните его карточку и включите'));
+  loadSignedDrivers(); loadConnections();
+}
+
+async function signedRemove(id) {
+  if (!confirm(t('Удалить драйвер? Его настройки и данные доступа останутся на шлюзе.'))) return;
+  const r = await api('DELETE', '/api/drivers/' + id);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { toast(d.detail || t('Не удалось'), false); return; }
+  toast(t('Драйвер удалён'));
+  loadSignedDrivers(); loadConnections();
 }
 
 async function drvSaveInput(id, key) {

@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.34.0~beta9"
+VERSION = "2.34.0~beta10"
 
 # ── Bootstrap db + features (import before app creation) ─────────────────────
 import db as _db
@@ -3610,8 +3610,10 @@ def _driver_facts(ident: str) -> dict:
         else:
             d["param"] = i["key"] in plain
         inputs.append(d)
+    signed = _ds().record().get(ident)
     return {"kind": m.get("kind"), "inputs": inputs,
-            "via": (m.get("port") or {}).get("host") if m.get("kind") == "port" else None}
+            "via": (m.get("port") or {}).get("host") if m.get("kind") == "port" else None,
+            "signed": {"version": signed.get("version")} if signed else None}
 
 
 @app.get("/api/egresses")
@@ -3807,6 +3809,84 @@ async def set_egress_params(ident: str, req: EgressParamsReq, u: str = Depends(a
 
 class EgressInputReq(BaseModel):
     text: str
+
+
+def _ds():
+    """driver_store, imported the way egresses.py imports the runner."""
+    _eg._runner()
+    import driver_store
+    return driver_store
+
+
+# The last catalog read, so opening the page does not fetch from GitHub each
+# time; "Проверить" (refresh) always does.
+_signed_cache: dict = {"t": 0.0, "body": None}
+_SIGNED_TTL = 600
+
+
+def _signed_catalog(refresh: bool) -> dict:
+    ds = _ds()
+    error = None
+    if refresh or _signed_cache["body"] is None or time.time() - _signed_cache["t"] > _SIGNED_TTL:
+        try:
+            m = ds.fetch()
+        except ds.Refused as e:
+            error = str(e)
+            m = ds.accepted()
+    else:
+        m = ds.accepted()
+    body = {"error": error, "serial": None, "issued": None, "drivers": []}
+    if m is not None:
+        body.update(serial=m["serial"], issued=m["issued"], drivers=ds.offered(m))
+    if error is None:
+        _signed_cache.update(t=time.time(), body=body)
+    return body
+
+
+@app.get("/api/drivers/signed")
+async def get_signed_drivers(refresh: bool = False, u: str = Depends(auth_dep)):
+    """
+    The drivers the signed component manifest offers and what each would do
+    here: install, update, already current, or shipped with Shunt.
+    """
+    return await asyncio.get_running_loop().run_in_executor(None, _signed_catalog, refresh)
+
+
+@app.post("/api/drivers/{ident}/install")
+async def install_signed_driver(ident: str, u: str = Depends(auth_dep)):
+    """
+    Install or update a driver the verified manifest names. A new driver is
+    off until its page is filled in and it is turned on; an update of a
+    running one restarts it.
+    """
+    ds = _ds()
+
+    def run():
+        m = ds.fetch()
+        return ds.install(ident, m)
+    try:
+        res = await asyncio.get_running_loop().run_in_executor(None, run)
+    except ds.Refused as e:
+        raise HTTPException(400, str(e))
+    _signed_cache["body"] = None
+    print("signed driver %s %s %s" % ("updated" if res["updated"] else "installed", ident, res["version"]), flush=True)
+    return {"ok": True, **res}
+
+
+@app.delete("/api/drivers/{ident}")
+async def remove_signed_driver(ident: str, u: str = Depends(auth_dep)):
+    """Remove a driver installed from the manifest; it must be off first."""
+    ds = _ds()
+    s = load_settings()
+    if ident in (s.get("egresses") or {}) and _eg.enabled(s, ident):
+        raise HTTPException(400, "Сначала выключите этот выход")
+    try:
+        ds.remove(ident)
+    except ds.Refused as e:
+        raise HTTPException(400, str(e))
+    _signed_cache["body"] = None
+    print("signed driver removed: %s" % ident, flush=True)
+    return {"ok": True}
 
 
 @app.post("/api/egresses/{ident}/input/{key}")
