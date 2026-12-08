@@ -31,7 +31,7 @@ DROP = {
     "up", "down", "route-up", "route-pre-down", "ipchange", "tls-verify",
     "learn-address", "client-connect", "client-disconnect", "auth-user-pass-verify",
     "plugin", "setenv", "setenv-safe", "up-delay", "down-pre", "up-restart",
-    "disable-dco", "remote-random-hostname", "iproute", "verb", "mute",
+    "disable-dco", "persist-tun", "remote-random-hostname", "iproute", "verb", "mute",
     "redirect-gateway", "route", "route-ipv6", "route-gateway", "block-outside-dns",
     "register-dns", "dhcp-option", "pull-filter",
 }
@@ -44,6 +44,39 @@ REMOTE_PROTOS = {"udp", "udp4", "tcp", "tcp4", "tcp-client", "tcp4-client"}
 
 class Refused(ValueError):
     pass
+
+
+def tokens(line):
+    """
+    One directive's words as OpenVPN's own parser reads them: whitespace
+    separates, double or single quotes group, a backslash escapes (not inside
+    single quotes), and # or ; starting a word ends the line.
+    """
+    out, word, quote, esc, has = [], [], None, False, False
+    for c in line:
+        if esc:
+            word.append(c); esc = False; has = True
+        elif c == "\\" and quote != "'":
+            esc = True
+        elif quote:
+            if c == quote:
+                quote = None
+            else:
+                word.append(c)
+        elif c in "\"'":
+            quote, has = c, True
+        elif c.isspace():
+            if has:
+                out.append("".join(word)); word, has = [], False
+        elif c in "#;" and not has:
+            break
+        else:
+            word.append(c); has = True
+    if quote:
+        raise Refused("незакрытая кавычка: %s" % line.strip())
+    if has:
+        out.append("".join(word))
+    return out
 
 
 def adapt(text, resolve, auth_file=None):
@@ -75,7 +108,10 @@ def adapt(text, resolve, auth_file=None):
         if not line or line[0] in "#;" or re.match(r"^</connection>$", line, re.I):
             out.append(raw)
             continue
-        words = line.split()
+        words = tokens(line)
+        if not words:
+            out.append(raw)
+            continue
         opt = words[0].lower().lstrip("-")
         if opt in DROP:
             continue
@@ -110,7 +146,7 @@ def adapt(text, resolve, auth_file=None):
                     rest[1] = rest[1].lower().replace("6", "4")
                 else:
                     raise Refused("remote %s: протокол %s не поддерживается" % (words[1], rest[1]))
-            out.append(" ".join(["remote", addr] + rest))
+            out.append(" ".join(["remote", addr] + rest))   # numbers and protocol names: no quoting needed
             if addr not in endpoints:
                 endpoints.append(addr)
             continue
@@ -119,6 +155,12 @@ def adapt(text, resolve, auth_file=None):
         raise Refused("блок <%s> не закрыт" % inline)
     if not endpoints:
         raise Refused("в файле нет ни одного remote — некуда подключаться")
+    # The runner set the default route on ovpn0 once, and --route-noexec keeps
+    # OpenVPN from setting it again: the device must outlive a reconnect.
+    out.append("persist-tun")
+    # DCO needs the kernel's ovpn module, which the sandbox cannot load. The
+    # option is 2.6's; an older client (2.5 on Ubuntu 22.04) skips it.
+    out += ["ignore-unknown-option disable-dco", "disable-dco"]
     if auth_file:
         out.append("auth-user-pass %s" % auth_file)
     elif needs_auth and not has_auth_inline:

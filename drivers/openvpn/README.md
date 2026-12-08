@@ -22,8 +22,10 @@ The client is `/usr/sbin/openvpn` from the `openvpn` package. Shunt does not
 install it, and until it is installed the driver does not start (`component`).
 It runs as the driver's own dynamic user with `CAP_NET_ADMIN` and
 `/dev/net/tun` only. The command line fixes the device (`ovpn0`, TUN),
-`--route-noexec`, `--script-security 1` and `--disable-dco` (the sandbox
-cannot load the kernel's ovpn module). OpenVPN sets the interface address
+`--route-noexec` and `--script-security 1`. The adapter adds `persist-tun`,
+because the runner sets the default route on `ovpn0` once and OpenVPN may not
+set it again. It also adds `disable-dco`, because the sandbox cannot load the
+kernel's ovpn module; `ignore-unknown-option` lets OpenVPN 2.5 skip it. OpenVPN sets the interface address
 the server pushes. The runner brings `ovpn0` up, applies the MTU if one is
 set, and points the namespace's default route at it. The bridge exposes it on
 the driver's slot (`192.168.244.<4n+2>:<1090+n>`), as for any driver.

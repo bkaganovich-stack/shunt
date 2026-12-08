@@ -88,7 +88,10 @@ class TestManifest:
         argv = er.load("openvpn", ROOT / "drivers")["client"]["exec"]
         for a, b in (("--dev", "ovpn0"), ("--dev-type", "tun"), ("--script-security", "1")):
             assert argv[argv.index(a) + 1] == b
-        assert "--route-noexec" in argv and "--disable-dco" in argv
+        assert "--route-noexec" in argv
+        # 2.6's --disable-dco is in the file, behind ignore-unknown-option, so
+        # OpenVPN 2.5 (Ubuntu 22.04) still starts.
+        assert not any("dco" in a for a in argv)
         # The command line comes after --config, so it wins over the file.
         assert argv.index("--config") < argv.index("--script-security")
 
@@ -175,6 +178,37 @@ class TestAdapt:
     def test_what_cannot_work_is_refused_in_words(self, text, why):
         with pytest.raises(A.Refused, match=why):
             A.adapt(text, resolve, None)
+
+
+class TestOpenVpnParsing:
+    @pytest.mark.parametrize("line,words", [
+        ("remote 203.0.113.5 1194 # primary", ["remote", "203.0.113.5", "1194"]),
+        ("remote 203.0.113.5 1194 ;primary", ["remote", "203.0.113.5", "1194"]),
+        ('remote "vpn.example.net" 1194', ["remote", "vpn.example.net", "1194"]),
+        ("remote 'vpn.example.net' '1194' udp", ["remote", "vpn.example.net", "1194", "udp"]),
+        (r'setenv NAME "a \"quoted\" b"', ["setenv", "NAME", 'a "quoted" b']),
+        ("tls-cipher a#b", ["tls-cipher", "a#b"]),       # # inside a word is not a comment
+        ("# all comment", []),
+    ])
+    def test_words_as_openvpn_reads_them(self, line, words):
+        assert A.tokens(line) == words
+
+    def test_comments_and_quotes_on_a_remote_line_are_accepted(self):
+        conf, eps = A.adapt('remote "vpn.example.net" 1194 udp # primary\nremote 203.0.113.5 443 ; backup\n',
+                            resolve, None)
+        assert eps == ["198.51.100.7", "203.0.113.5"]
+        assert "remote 198.51.100.7 1194 udp" in conf.splitlines()
+        assert "remote 203.0.113.5 443" in conf.splitlines()
+
+    def test_an_unclosed_quote_is_refused(self):
+        with pytest.raises(A.Refused, match="кавычка"):
+            A.adapt('remote "203.0.113.5 1194\n', resolve, None)
+
+    def test_the_tunnel_outlives_a_reconnect_and_dco_stays_off(self):
+        conf, _ = A.adapt("remote 203.0.113.5\npersist-tun\ndisable-dco\n", resolve, None)
+        lines = conf.splitlines()
+        assert lines.count("persist-tun") == 1 and lines.count("disable-dco") == 1
+        assert lines.index("ignore-unknown-option disable-dco") < lines.index("disable-dco")
 
 
 class TestAdapterProcess:
