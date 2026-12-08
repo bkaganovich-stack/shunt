@@ -24,11 +24,12 @@ def step(s, up, fails=0):
 
 class TestOrder:
     def test_default_is_adguard_then_cascade_then_fptn(self):
-        assert eg.order({}) == ["adguard", "amnezia", "trusttunnel", "fptn", "warp"]
+        # ... then drivers beyond the usual five (OpenVPN, step 6), switched off.
+        assert eg.order({}) == ["adguard", "amnezia", "trusttunnel", "fptn", "warp", "openvpn"]
 
     def test_saved_order_is_made_whole(self):
         s = {"egress_order": ["amnezia", "bogus", "amnezia", "fptn"]}
-        assert eg.order(s) == ["amnezia", "fptn", "adguard", "trusttunnel", "warp"]
+        assert eg.order(s) == ["amnezia", "fptn", "adguard", "trusttunnel", "warp", "openvpn"]
 
     def test_unconfigured_cascade_egress_is_never_a_candidate(self):
         s = settings()

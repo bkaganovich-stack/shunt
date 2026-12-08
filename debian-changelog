@@ -1,3 +1,16 @@
+shunt (2.34.0~beta9) unstable; urgency=low
+
+  * OpenVPN as a driver (step 6 of the egress-drivers plan): drivers/openvpn
+    and nothing else. Any provider's .ovpn is pinned to IPv4 addresses over
+    DoH. Scripts, plugins, routes and the device are taken out of the
+    provider's hands. TAP and certificates kept in separate files are
+    refused in words. The client runs as its own dynamic user with
+    CAP_NET_ADMIN only. It needs the openvpn package, which Shunt does not
+    install. It appears on the VPN servers page switched off, at the end of
+    the order.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 19:20:00 +0300
+
 shunt (2.34.0~beta8) unstable; urgency=low
 
   * The egress catalog is read from the installed drivers (step 5 of the

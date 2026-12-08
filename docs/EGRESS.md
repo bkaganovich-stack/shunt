@@ -20,6 +20,7 @@ what there is now.
 | `adguard` | AdGuard VPN CLI | `127.0.0.1:1081` | `adguardvpn.service` | installed by hand |
 | `fptn` | FPTN | `192.168.244.2:1082` | `shunt-driver@fptn.service` | installed by hand |
 | `key-<id>` | a Shadowsocks, VLESS, VMess or Trojan key | `127.0.0.1:11001` and up | xray itself | nothing to install |
+| `openvpn` | any provider's `.ovpn` (`drivers/openvpn`, since 2.34.0~beta9) | its slot, `192.168.244.14:1093` when it is the first new driver | `shunt-driver@openvpn.service` | the `openvpn` package, installed by hand |
 | any other driver | whatever `drivers/<id>/driver.json` says | `192.168.244.<4n+2>:<1090+n>` | `shunt-driver@<id>.service` | its manifest's `component` |
 
 Since 2.34.0~beta8 every egress except AdGuard and the keys comes from the

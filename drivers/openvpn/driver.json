@@ -1,0 +1,35 @@
+{
+  "id": "openvpn",
+  "label": "OpenVPN",
+  "kind": "tun",
+  "contract": 1,
+  "client": {
+    "exec": ["/usr/sbin/openvpn", "--config", "{run}/client.ovpn",
+             "--dev", "ovpn0", "--dev-type", "tun", "--route-noexec",
+             "--script-security", "1", "--verb", "3"],
+    "ready": {"interface": "ovpn0", "timeout": 60},
+    "capabilities": ["CAP_NET_ADMIN"],
+    "devices": ["/dev/net/tun"]
+  },
+  "adapter": {
+    "exec": ["{driver}/adapter", "{cred}", "{run}"],
+    "in_namespace": true,
+    "when": "before"
+  },
+  "routing": "runner",
+  "endpoints": "adapter",
+  "inputs": [
+    {"key": "ovpn", "type": "file", "secret": true, "required": true,
+     "label": "Файл конфигурации (.ovpn)"},
+    {"key": "user", "type": "text", "secret": true, "label": "Логин (если сервер его спрашивает)"},
+    {"key": "pass", "type": "password", "secret": true, "label": "Пароль"},
+    {"key": "mtu", "type": "int", "min": 1280, "max": 1500, "label": "MTU"}
+  ],
+  "health": {"extra": null},
+  "component": {
+    "name": "openvpn",
+    "version": ["/usr/sbin/openvpn", "--version"],
+    "version_re": "OpenVPN (\\d+\\.\\d+\\.\\d+)",
+    "source": {"kind": "apt", "package": "openvpn"}
+  }
+}
