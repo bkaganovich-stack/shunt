@@ -146,10 +146,10 @@ class TestTrustTunnel:
 class TestPlumbing:
     def test_tproxy_exclusion_covers_every_egress_subnet(self):
         text = (ROOT / "src/scripts/iptables.sh").read_text()
-        assert "-s 192.168.244.0/28 -j RETURN" in text
+        assert "-s 192.168.244.0/24 -j RETURN" in text
         script = (ROOT / "src/scripts/egress-netns.sh").read_text()
         import ipaddress
-        excluded = ipaddress.ip_network("192.168.244.0/28")
+        excluded = ipaddress.ip_network("192.168.244.0/24")
         for sub in re.findall(r"SUB=(192\.168\.244\.\d+/30)", script):
             assert ipaddress.ip_network(sub).subnet_of(excluded), sub
         fptn = re.search(r"SUB=(\S+)", (ROOT / "src/scripts/fptn-egress.sh").read_text()).group(1)
@@ -290,7 +290,7 @@ class TestBootAndWarpFallback:
 
     def test_the_other_bridges_stay_routed_through_the_veth(self):
         assert 'route add "$EGRESS_NET" via "$HOSTIP"' in self.script
-        assert "EGRESS_NET=192.168.244.0/28" in self.script
+        assert "EGRESS_NET=192.168.244.0/24" in self.script
 
     def test_bridge_configs_are_valid_json(self):
         b = _bridges(self.script)
@@ -434,7 +434,7 @@ class TestBridgeCannotReachTheHost:
             env = {"NS": "fptn", "SUB": "192.168.244.0/30", "BRIDGE_UID": "65534"}
             return _output_chain(self.fptn, name, env), "veth-fptn-ns"
         tag = {"amnezia": "am", "trusttunnel": "tt"}[name]
-        env = {"NS": name, "VETH_NS": f"veg-{tag}-ns", "EGRESS_NET": "192.168.244.0/28",
+        env = {"NS": name, "VETH_NS": f"veg-{tag}-ns", "EGRESS_NET": "192.168.244.0/24",
                "BRIDGE_UID": "65534", "TT_NSIP": "192.168.244.10", "WARP_PORT": "1086"}
         return _output_chain(self.script, name, env), env["VETH_NS"]
 

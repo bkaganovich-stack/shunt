@@ -348,6 +348,39 @@ it was: the egress in use is migrated in a window where a reserve carries the
 house (the fallback loop does this already if the migrated egress is stopped
 first).
 
+Each step ships first as a beta: work merges into the `beta` branch, which is
+published as a GitHub prerelease `v2.34.0-beta.N` with the Debian version
+`2.34.0~betaN` (`~` sorts below `2.34.0`, so the release replaces it; a
+prerelease is never "latest", so self-update and the update check do not offer
+it). `tools/channel.sh beta <deb>` keeps the installed release package and a
+config snapshot on the gateway, probes every egress, installs the beta and
+probes again, going back by itself if an egress that answered stops answering;
+`tools/channel.sh release` goes back by hand. When a beta has proven itself,
+`beta` merges into `main` and is released.
+
+### Decisions made while building step 1
+
+- The units are `shunt-driver@`, `-adapter@`, `-client@`, `-bridge@`, not
+  `shunt-egress@`: that template still runs AmneziaWG and TrustTunnel through
+  `egress-netns.sh` until they migrate.
+- Slots are recorded in `/opt/shunt/config/egress-slots.json` under a lock,
+  not in `settings.json`: the web process rewrites that file whole and the
+  runner would race it.
+- A fourth placeholder, `{driver}`, the driver's own directory (a shipped
+  client config, the adapter).
+- `internal: true` keeps a driver out of the egress list and the order: the
+  shipped `selftest` driver, whose "client" is xray going straight out,
+  exists only to exercise the runner on a real gateway.
+- Inputs of type `file`, and any `secret` input, are files in
+  `/opt/shunt/config/egress/<id>/<key>`; the others are in
+  `settings.egresses.<id>.params`, falling back to the manifest's `default`.
+- The adapter's `KEY=value` stdout is written by systemd to
+  `/run/shunt-egress/<id>/facts` (`StandardOutput=truncate:`); its stdin is
+  the plain inputs as JSON.
+- Port drivers are validated and their `peers` opened in the host's
+  fail-closed rules, but the host's bridge does not yet carry their inbound:
+  that, with WARP's balancer, is step 3.
+
 ## Tests
 
 - Manifest validation: every field, unknown fields refused, placeholders

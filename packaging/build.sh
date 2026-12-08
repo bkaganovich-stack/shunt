@@ -40,7 +40,21 @@ for f in "$ROOT"/src/scripts/*; do
 done
 # The FPTN egress script drops privileges and edits a network namespace; it is
 # root-only on the live system and stays that way in the package.
-chmod 750 "$P/opt/shunt/scripts/fptn-egress.sh" "$P/opt/shunt/scripts/egress-netns.sh"
+chmod 750 "$P/opt/shunt/scripts/fptn-egress.sh" "$P/opt/shunt/scripts/egress-netns.sh" \
+          "$P/opt/shunt/scripts/egress_run.py"
+# Egress drivers (egress_run.py): manifests and READMEs are data; an adapter
+# is the one executable file a driver may carry.
+for d in "$ROOT"/drivers/*/; do
+    id=$(basename "$d")
+    install -d -m 755 "$P/opt/shunt/drivers/$id"
+    for f in "$d"*; do
+        [ -f "$f" ] || continue
+        case "$(basename "$f")" in
+            adapter) install -m 755 "$f" "$P/opt/shunt/drivers/$id/" ;;
+            *)       install -m 644 "$f" "$P/opt/shunt/drivers/$id/" ;;
+        esac
+    done
+done
 install -m 644 "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer "$P/lib/systemd/system/"
 install -m 755 "$ROOT/packaging/shunt-setup" "$P/usr/sbin/"
 # Three scripts that ran for months out of /usr/local/sbin and /usr/sbin, placed

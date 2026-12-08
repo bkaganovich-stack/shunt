@@ -1,0 +1,35 @@
+[Unit]
+Description=Shunt — %i egress adapter (input to client config, sandboxed)
+BindsTo=shunt-driver@%i.service
+After=shunt-driver@%i.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The command, user, network and credentials come from the drop-in
+# egress_run.py writes at setup. Input is the driver's inputs as JSON on
+# stdin; KEY=value facts on stdout land in /run/shunt-egress/%i/facts.
+ExecStart=/bin/false
+DynamicUser=yes
+RuntimeDirectory=shunt-driver/%i
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+InaccessiblePaths=-/opt/shunt/config
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+TimeoutStartSec=60

@@ -1,0 +1,25 @@
+[Unit]
+Description=Shunt — %i egress driver (namespace, client, bridge)
+After=network-online.target shunt.service
+Wants=network-online.target
+ConditionPathExists=/opt/shunt/drivers/%i/driver.json
+
+[Service]
+Type=simple
+# setup: namespace, veth, NAT, fail-closed rules, the per-driver drop-ins.
+# supervise: adapter, client, wait for ready, routes, bridge, then watch.
+# Its exit is the egress dying; client and bridge are BindsTo= this unit.
+ExecStartPre=/opt/shunt/scripts/egress_run.py %i setup
+ExecStart=/opt/shunt/scripts/egress_run.py %i supervise
+ExecStopPost=/opt/shunt/scripts/egress_run.py %i teardown
+# setup waits for the WAN (75 s) and then the clock (60 s) before it starts.
+TimeoutStartSec=180
+Restart=always
+# The backoff of shunt-egress@: each failed start builds and tears down a
+# veth, and the AdGuard client reconnects on every link change it sees.
+RestartSec=10
+RestartSteps=6
+RestartMaxDelaySec=600
+
+[Install]
+WantedBy=multi-user.target
