@@ -1,0 +1,363 @@
+# Egress drivers: adding a VPN client without a Shunt release
+
+Status: proposal, 2026-12-08. Nothing here is built yet.
+
+Goal: a new way out of the house — OpenVPN, Tor, another WireGuard flavour, a
+dVPN client — is added by describing it, not by writing code into Shunt and
+shipping a release. The description is a **driver**: one directory holding a
+manifest and, where a client's configuration needs translating, one small
+adapter. Shunt does everything else the same way for every driver.
+
+This comes before stage 1 of [component updates](2026-12-07-component-updates.md)
+on purpose: that plan's manifest and component store would otherwise be built
+around four hard-wired components and rebuilt for drivers right after. With
+drivers, "which version is installed, which is upstream, how to install it" are
+fields of a driver, and the update pipeline works for any of them.
+
+## Why
+
+Every egress so far has been its own piece of development:
+
+| Egress | What had to be written |
+|---|---|
+| FPTN | `fptn-egress.sh` (143 lines), its own unit, its own settings keys and API in `main.py` |
+| AmneziaWG | `run_amnezia` in `egress-netns.sh`, `split_awg` in `egress_config.py`, a `CATALOG` row, `check_awg` in the health monitor, MTU/I1 parameters in the UI |
+| TrustTunnel | `run_trusttunnel`, `tt_client` in `egress_config.py`, a `CATALOG` row |
+| WARP | a second bridge inbound on two egresses, a cross-bridge firewall exception, a `CATALOG` row |
+| AdGuard VPN | its own unit on the host, its own watchdog (`egress_watchdog.py`) |
+
+Most of that code is the same each time: a namespace, a veth, NAT, a SOCKS
+bridge, a fail-closed firewall, a health probe. The fail-closed part is where
+mistakes cost the most and where they happened: 2.33.1 closed a bridge that
+could open connections to the gateway's own sshd, and 2.33.4 had to reopen the
+one path it closed too far (ssh to Riga). One runner, tested once, beats one
+hand-written variant per client.
+
+What Shunt already gets right, and this keeps: everything above the egress sees
+only a SOCKS address (`egresses.py`: "that uniformity is deliberate"). The
+order of egresses, the fallback loop, the probes, xray's outbounds and the
+health monitor need no change to learn about a new driver.
+
+## What a driver is
+
+A directory, `drivers/<id>/`:
+
+```
+drivers/openvpn/
+  driver.json      the manifest (below)
+  adapter          optional: turns the user's input into the client's config
+  README.md        what the user must supply, in plain words
+```
+
+### Kinds
+
+| Kind | The client... | Shunt adds | Examples |
+|---|---|---|---|
+| `tun` | creates a tunnel interface | the namespace's default route through it (or leaves routing to the client), a SOCKS bridge bound behind it | OpenVPN, WireGuard, AmneziaWG, FPTN, most VPN CLIs |
+| `socks` | listens on SOCKS (or HTTP CONNECT) itself | a bridge on the veth address, so every egress is reached the same way | Tor, TrustTunnel (it listens on loopback), AdGuard VPN CLI in SOCKS mode |
+| `port` | is a second inbound on another driver's bridge | nothing of its own: it lives and dies with its host driver | WARP over AmneziaWG |
+
+Protocols xray or sing-box speak natively (VLESS, VMess, Trojan, Shadowsocks,
+Hysteria2, TUIC) are not drivers: they are already handled as key-based
+servers (`egresses.py`, `key-<id>`), which need no client at all. That path
+stays as it is.
+
+### The manifest
+
+```json
+{
+  "id": "openvpn",
+  "label": "OpenVPN",
+  "kind": "tun",
+  "contract": 1,
+
+  "client": {
+    "exec": ["{bin}/openvpn", "--config", "{run}/client.ovpn", "--dev", "tun0",
+             "--route-noexec", "--script-security", "1"],
+    "ready": {"interface": "tun0", "timeout": 30},
+    "capabilities": ["CAP_NET_ADMIN"],
+    "devices": ["/dev/net/tun"]
+  },
+  "routing": "runner",
+  "endpoints": "adapter",
+
+  "inputs": [
+    {"key": "ovpn", "type": "file", "label": "Файл конфигурации (.ovpn)", "secret": true, "required": true},
+    {"key": "user", "type": "text", "label": "Логин"},
+    {"key": "pass", "type": "password", "label": "Пароль", "secret": true},
+    {"key": "mtu",  "type": "int",  "label": "MTU", "default": 1400, "min": 1280, "max": 1500}
+  ],
+
+  "health": {"extra": null},
+
+  "component": {
+    "name": "openvpn",
+    "version": ["{bin}/openvpn", "--version"],
+    "version_re": "OpenVPN (\\d+\\.\\d+\\.\\d+)",
+    "source": {"kind": "apt", "package": "openvpn"}
+  }
+}
+```
+
+Field by field:
+
+- **`client.exec`** — the command, with placeholders the runner fills in:
+  `{bin}` (the component store's `current`), `{cfg}` (the user's inputs,
+  root-only), `{run}` (the adapter's output, per start). No shell: an argv list.
+- **`client.ready`** — what "started" means: an `interface` that exists and is
+  up, or a `listen` address that accepts. The runner waits for it before the
+  bridge starts, then treats losing it as the egress dying.
+- **`client.capabilities`, `client.devices`** — what the client may have. A
+  `tun` client needs `CAP_NET_ADMIN` and `/dev/net/tun`; a `socks` client needs
+  neither. Nothing else is granted (see **Sandbox**).
+- **`routing`** — `runner`: the runner points the namespace's default route at
+  the interface and adds the endpoint routes via the veth, as `run_amnezia`
+  does now. `client`: the client manages routes inside its namespace itself
+  (OpenVPN without `--route-noexec` does). Either way it is the namespace's
+  routing table, never the house's.
+- **`endpoints`** — where the tunnel's servers are: a fixed list, `adapter`
+  (the adapter prints them), or `any` (Tor: thousands of relays). Needed for
+  the endpoint routes and for the bridge's one exception (below).
+- **`inputs`** — what the user supplies. The interface draws the form from
+  this list; `secret` values are written root-only and never returned by the
+  API, as with today's `awg.conf`. Types: `text`, `password`, `int`, `bool`,
+  `choice`, `file`. Tuned parameters (today's MTU and I1 in
+  `settings.egresses.<id>.params`) are inputs too, kept apart from files a
+  server issues, as `egress_config.py` does now.
+- **`health.extra`** — an optional second liveness signal beyond "SOCKS carries
+  a request", e.g. AmneziaWG's handshake age: a command printing seconds since
+  the tunnel last heard its server. The health monitor's `check_awg` becomes
+  the generic consumer of this.
+- **`component`** — how stage 1 asks the installed version and where the
+  vetted and upstream versions come from (`github` release + asset pattern,
+  `apt` package, or `user` — the user uploads the binary and there is nothing
+  upstream to ask).
+
+### The adapter
+
+Some clients cannot be started from the user's file as-is. `awg setconf`
+rejects the wg-quick keys; the TrustTunnel wizard produces a client that would
+take the default route. Today that translation is Python in
+`egress_config.py`; for a driver it is the `adapter`:
+
+- input: `{cfg}` (read-only) and the driver's inputs as JSON on stdin;
+- output: files in `{run}`, and on stdout a few `KEY=value` facts
+  (`ADDRESS`, `MTU`, `ENDPOINTS`, `DNS`) the runner uses for routing;
+- runs sandboxed like the client, with no network by default. An adapter
+  that must configure the client's interface (AmneziaWG's `awg setconf`)
+  declares `"adapter": {"in_namespace": true, "capabilities":
+  ["CAP_NET_ADMIN"]}` in the manifest and runs after the client, inside the
+  namespace, with that capability and nothing more.
+
+`split_awg` and `tt_client` become the adapters of `amnezia` and
+`trusttunnel` unchanged; their tests move with them.
+
+## What the runner does for every driver
+
+`egress-run <id> {setup|teardown|status}` replaces `egress-netns.sh` and
+`fptn-egress.sh`. Everything in it exists today and is generalised, not new:
+
+1. **Wait** for the WAN's default route and for NTP (`wait_wan`,
+   `wait_clock`: the 2026-10-22 power-cut lessons).
+2. **Namespace and veth** from an address slot (below); IPv6 off inside.
+3. **NAT and forwarding** for the slot; `ip rule` priority 40 `lookup main`
+   and 41 `unreachable`, so a namespace never falls through into sing-box's
+   table; stale un-NATed flows dropped.
+4. **Fail closed.** The bridge runs as an unprivileged uid and may only answer
+   over the veth: replies, the driver's declared endpoints, and the `port`
+   exceptions another driver declares. Anything else it tries to open through
+   the veth is rejected. This is the 2.33.1/2.33.4 rule set, written once.
+5. **Adapter, then client**, each as its own unit (below), then wait for
+   `ready`.
+6. **Routes** when `routing` is `runner`.
+7. **Bridge**: xray on the slot's address, SOCKS, `access: none` (the 93k
+   journal lines a day lesson).
+8. **Health**: losing `ready`, or the client or bridge exiting, stops the
+   whole egress and systemd restarts it with the existing backoff.
+
+### Units and sandbox
+
+Today one root shell script runs the client and the bridge under
+`ip netns exec` and waits for either to die. Instead, per egress:
+
+```
+shunt-egress@<id>.service          oneshot: runner setup/teardown (root)
+shunt-egress-client@<id>.service   the client, inside the namespace
+shunt-egress-bridge@<id>.service   the bridge, inside the namespace
+```
+
+joined with `BindsTo=`/`PartOf=`, so any of them dying takes the others down
+and up again together. The client unit is where third-party code runs, so it
+gets:
+
+- `NetworkNamespacePath=/run/netns/<id>` (systemd 259 on the gateway has it);
+- `DynamicUser=yes` and only the capabilities and devices the manifest names
+  (`CapabilityBoundingSet=`, `DeviceAllow=`);
+- `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`,
+  `ReadOnlyPaths={cfg}`, `ReadWritePaths={run}`, `NoNewPrivileges=yes`,
+  `RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK`.
+
+So a driver's client cannot read the house's settings, other egresses'
+secrets, or the gateway's keys, and cannot reach the host network except
+through its own namespace — a real limit, unlike today's root process.
+
+### Addresses
+
+`192.168.244.0/28` holds exactly four `/30` slots, and all four are spoken for
+(FPTN, AmneziaWG, TrustTunnel, one free). It widens to `192.168.244.0/24`:
+64 slots. The existing four keep their addresses and ports; new drivers get
+the next free slot and SOCKS port `1090 + slot`. The allocation is recorded in
+settings, so a driver keeps its address across restarts and xray's outbound
+does not change under it. `iptables.sh` (the TPROXY exclusion) and the
+runner's `EGRESS_NET` change from `/28` to `/24`; sing-box's `ip_is_private`
+bypass already covers it.
+
+### What the rest of Shunt reads
+
+`CATALOG` in `egresses.py` stops being a literal: it is built from the
+installed drivers (label, slot address and port, unit, `via` for `port`
+kinds). Everything that already goes through `egresses.py` — the order, the
+fallback loop, the probes, `house_egress()` in the health monitor, profile
+pins — picks drivers up with no change.
+
+The interface's egress page lists drivers, draws each one's form from
+`inputs`, and shows its state (unit, `ready`, last probe, `health.extra`).
+
+## The four existing egresses as drivers
+
+The contract is right only if the four egresses already running fit it with
+no special case. Checked one by one:
+
+| Egress | Kind | How it fits | Gap |
+|---|---|---|---|
+| AmneziaWG | `tun`, `routing: runner` | client `amneziawg-go awg0`; adapter = `split_awg`, plus `awg setconf` run by the adapter inside the namespace; endpoints from the adapter; `health.extra` = handshake age | the adapter needs the namespace (setconf configures `awg0`): adapters run in the namespace, with `CAP_NET_ADMIN` when the manifest asks for it |
+| TrustTunnel | `socks` | client listens on `127.0.0.1:1085` in the namespace; adapter = wizard + `tt_client`; the bridge forwards to it | none |
+| FPTN | `tun`, `routing: client` | client takes its own routes inside the namespace; server choice is a `choice` input | its bridge binds to the tunnel's address (`10.77.0.1`) so it dies with the tunnel; the generic bridge gets an optional `bind_interface` for that |
+| WARP | `port` on `amnezia` | second inbound with sniffing; fallback to TrustTunnel's WARP port | the fallback crosses bridges: a `port` declares `peers` (driver + port it may reach), and the runner opens exactly those, as `setup` does for WARP today |
+
+**AdGuard VPN is the exception, and stays one for now.** It runs on the host,
+not in a namespace, as its own user (`agvpn`, uid 994, whose uid range also
+carries the gateway's direct-route rules), with its own watchdog. Moving it
+into a namespace is possible — in SOCKS mode it needs no tunnel interface —
+but it touches the direct-uid routing and the watchdog, and it is the egress
+the house falls back to when the cascade is down. It is migrated last, as its
+own step, or left as a built-in.
+
+## Trust
+
+A driver's client runs third-party code, and its adapter runs code too. So:
+
+- **Drivers shipped with Shunt** (the four above, and any added to the repo)
+  are covered by the package's signature, like the rest of `/opt/shunt`.
+- **Drivers added later without a release** come from the same signed
+  manifest as component updates (`ssh-keygen -Y verify`, the same key): the
+  manifest lists driver archives with their sha256, and the gateway installs
+  only what it names. This is how a new client ships without a Shunt release.
+- **A user's own driver**, unsigned, can be installed only with an explicit
+  "недоверенный драйвер" switch, is marked so everywhere it appears, and is
+  never placed first in the order automatically.
+- **Binaries the user must bring** (commercial clients whose licence forbids
+  redistribution) use `source: user`: the user uploads the file, its sha256 is
+  shown and recorded, and updates are the user's to do.
+
+The sandbox (above) is what makes the unsigned case tolerable at all; the
+signature is what makes the signed case trustworthy. Neither replaces the
+other.
+
+## What will still not fit
+
+Better to say now than discover later:
+
+- **GUI-only clients** (OpenVPN Connect, most commercial apps): no headless
+  mode, nothing to run. Where the service also offers standard configs
+  (`.ovpn`, WireGuard), those go through the generic `openvpn` or `wireguard`
+  driver instead.
+- **Interactive sign-in** (browser OAuth, 2FA prompts at every start): a
+  driver can take a token as an input, but cannot click through a login page.
+- **Clients needing a kernel module** that the gateway's kernel lacks.
+- **`socks` clients cannot be fully fail-closed by the runner.** The bridge
+  is, but a client like Tor talks to thousands of relays directly, and whether
+  it ever sends traffic in the clear is up to the client. Drivers of this kind
+  are labelled so.
+- **dVPN clients with wallets**: technically `tun` or `socks`, but they hold
+  money. Out of scope until there is a reason and a separate review.
+
+Whether Astrill's Linux client can run headless is not known yet and has to be
+checked before it is promised.
+
+## Plan of work
+
+1. **Runner** (`egress-run`) with the contract, setup/teardown/status, the
+   three units and the sandbox; the address widening to `/24`.
+2. **TrustTunnel as the first driver** (`socks`, the simplest): it runs on the
+   runner side by side with nothing else changed. Its probe, failover and the
+   health monitor must behave exactly as before. This is where the contract
+   gets corrected if it is wrong.
+3. **AmneziaWG and WARP** (`tun` + `port`, the hardest: adapter in the
+   namespace, endpoint exception, cross-bridge peers).
+4. **FPTN**; `fptn-egress.sh` and `egress-netns.sh` are deleted.
+5. **`CATALOG` from drivers**, the egress page drawing forms from `inputs`.
+6. **One new driver end to end — OpenVPN** — added as a driver directory and
+   nothing else, as the proof that the goal is met.
+7. **Signed driver delivery**, sharing the manifest with component-updates
+   stage 1, which then starts.
+
+Each step is its own release and must leave the house's internet exactly as
+it was: the egress in use is migrated in a window where a reserve carries the
+house (the fallback loop does this already if the migrated egress is stopped
+first).
+
+## Tests
+
+- Manifest validation: every field, unknown fields refused, placeholders
+  checked, a `tun` driver without `CAP_NET_ADMIN` refused.
+- Runner against a fake `ip`/`iptables` (as `test_egress_config.py` and
+  `test_mgmt_ap.py` do with fakes today): the rule set for each kind is
+  exactly the one in use now — the 2.33.1 and 2.33.4 tests carry over and
+  must pass unchanged for `amnezia` as a driver.
+- Slot allocation: stable across restarts, never reuses a live slot, the
+  existing four keep their addresses.
+- Units generated for each driver: sandbox settings present, capabilities only
+  as declared.
+- Each ported egress: its old tests (`split_awg`, `tt_client`) pass as adapter
+  tests.
+- On the gateway, per step: before/after probes of every egress, the failover
+  loop moving to a reserve and back.
+
+## Risks
+
+- **One runner, every egress.** A bug in it takes them all down at once, where
+  today a bug in `run_amnezia` takes down one. Mitigation: migrate one egress
+  per release, the reserve carrying the house during each, and the component
+  store's rollback once it exists.
+- **The sandbox can break a client** that expects to write somewhere or call
+  something it is now denied. Found in step 2–4 for the existing four; for new
+  drivers, the manifest has to say what it needs.
+- **A contract that is too narrow** grows special cases until it is no
+  contract. The table of the four existing egresses above is the guard: a fifth
+  that needs a new field gets one, not an `if id == ...`.
+
+## Open questions
+
+1. AdGuard VPN: migrate into a namespace (an eighth step, after the rest), or keep as a built-in?
+2. Should the `outbound` key-based servers be shown as drivers in the
+   interface too (one list), or stay a separate section?
+3. Where community drivers would come from, if ever: only via the signed
+   manifest (maintainer-vetted), or also a user-supplied URL with the
+   "недоверенный" switch?
+4. Astrill: does its Linux client run headless?
+
+## Effort
+
+| Step | Estimate |
+|---|---|
+| 1. Runner, units, sandbox, `/24` | 4–5 days |
+| 2. TrustTunnel driver | 1–2 days |
+| 3. AmneziaWG + WARP | 3 days |
+| 4. FPTN, old scripts removed | 1 day |
+| 5. `CATALOG` from drivers, forms from `inputs` | 2–3 days |
+| 6. OpenVPN driver | 1 day |
+| 7. Signed delivery (shared with updates stage 1) | 2 days |
+
+About three weeks in all. After that, a new `tun` or `socks` client is a
+driver directory: hours, and no Shunt release.
