@@ -1,6 +1,6 @@
 {"log": {"loglevel": "warning", "access": "none"},
- "dns": {"servers": ["1.1.1.1", "8.8.8.8"]},
+ "dns": {"servers": ["https+local://1.1.1.1/dns-query", "https+local://8.8.8.8/dns-query"]},
  "inbounds": [{"tag": "in", "listen": "127.0.0.1", "port": 1085, "protocol": "socks",
                "settings": {"auth": "noauth", "udp": true}}],
  "outbounds": [{"protocol": "freedom", "tag": "out",
-                "settings": {"domainStrategy": "UseIPv4"}}]}
+                "streamSettings": {"sockopt": {"domainStrategy": "UseIPv4"}}}]}

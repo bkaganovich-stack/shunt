@@ -8,11 +8,13 @@ does (namespace, veth, NAT, fail-closed rules, the sandboxed client and bridge
 units, credentials, supervision) on a real gateway without touching the
 egresses that carry the house.
 
-It resolves names itself (1.1.1.1, 8.8.8.8): inside the namespace the host's
-resolv.conf points at 127.0.0.1, which there is the namespace's own loopback
-with nothing on it -- a client that relies on the system resolver gets no
-answers. (FPTN's `dns.client: host-doh` is the runner's answer for clients
-that cannot be given a resolver of their own.)
+It resolves names itself, over DoH (1.1.1.1, 8.8.8.8). Neither the
+system resolver nor plain DNS works from a namespace: the host's resolv.conf
+points at 127.0.0.1, which there is the namespace's own loopback, and port 53
+leaving through the veth is caught by the house's DNS interception (PREROUTING
+redirects every port-53 packet to the gateway's resolver on :5335, which does
+not listen on the veth addresses) and refused. FPTN's `dns.client: host-doh`
+is the runner's answer for clients that cannot be given a resolver of their own.
 
 `internal: true` keeps it out of the egress list and the fallback order.
 Start it by hand, check it, stop it:

@@ -1,3 +1,12 @@
+shunt (2.34.0~beta3) unstable; urgency=low
+
+  * The selftest driver resolves over DoH. beta2's plain DNS to 1.1.1.1
+    was refused: the house's DNS interception redirects every port-53
+    packet reaching the gateway, the namespaces' included, to its resolver
+    on :5335, which does not listen on the veth addresses.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 16:44:05 +0300
+
 shunt (2.34.0~beta2) unstable; urgency=low
 
   * The selftest driver resolves names itself. On the gateway its client
