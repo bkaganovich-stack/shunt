@@ -548,7 +548,10 @@ on top of the same manifest.
   over the exact bytes, before parsing; the structure; a serial not lower
   than the accepted one, and the same serial only with the same bytes. The
   accepted manifest and signature are kept in `/opt/shunt/config/` and
-  re-verified whenever they are read.
+  re-verified whenever they are read. The highest serial and its digest are
+  written first, to `manifest-serial.json`, so a write of the pair cut short
+  cannot reopen the door to an older manifest. Every change (accepting,
+  installing, removing) holds `driver-store.lock`.
 - **What it installs.** Only an id the accepted manifest names, only if the
   download's sha256 is the manifest's and `requires` is met. The archive is
   `<id>/` with flat regular files: links, devices, subdirectories and odd
@@ -562,7 +565,8 @@ on top of the same manifest.
   If a later Shunt ships the same id, dpkg takes it over and the store
   treats it as the package's.
 - **Activation.** A new driver arrives off, at the end of the order, as in
-  step 5. An update of a running driver restarts it (`try-restart`); removal
+  step 5. An update of a running driver restarts it (`try-restart`), and
+  for a `port` driver its carrier, which builds the port's inbound at start; removal
   requires the egress to be off. Settings and stored inputs survive removal.
 - **Interface.** "Дополнительные драйверы" on the VPN servers page:
   "Проверить" fetches, each row offers install, update or removal. The

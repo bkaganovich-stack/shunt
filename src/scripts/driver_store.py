@@ -26,6 +26,8 @@ updates.md (decision 1).
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import io
 import json
@@ -61,8 +63,15 @@ NAMESPACE = "shunt-manifest"
 # reboot and so a gateway that cannot reach GitHub still knows what it trusts.
 ACCEPTED = r.CFG / "manifest.json"
 ACCEPTED_SIG = r.CFG / "manifest.json.sig"
+# The highest serial ever accepted and its digest, written before the pair
+# above: if a write of the pair is cut short and the pair no longer verifies,
+# this still refuses a replay of an older manifest.
+HIGH = r.CFG / "manifest-serial.json"
 # What this script installed: id -> version, sha256, serial, time.
 RECORD = r.CFG / "drivers-signed.json"
+# Held around every change to the accepted manifest, the drivers and the
+# record, by the web interface and the command line alike.
+LOCK = r.CFG / "driver-store.lock"
 
 MAX_MANIFEST = 256 * 1024
 MAX_ARCHIVE = 64 * 1024 * 1024
@@ -197,26 +206,62 @@ def accepted() -> dict | None:
         return None
 
 
+@contextlib.contextmanager
+def _locked():
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def _write(path: Path, blob: bytes, mode: int = 0o644) -> None:
+    """Replace a file so that after a crash it is either old or new, whole."""
+    tmp = path.with_name(path.name + ".new")
+    with open(tmp, "wb") as f:
+        f.write(blob)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def high_water() -> tuple[int, str | None]:
+    """The highest serial accepted and its sha256, from the mark or the pair."""
+    best = (0, None)
+    try:
+        d = json.loads(HIGH.read_text())
+        if isinstance(d.get("serial"), int):
+            best = (d["serial"], d.get("sha256"))
+    except (OSError, ValueError, AttributeError):
+        pass
+    old = accepted()
+    if old is not None and old["serial"] > best[0]:
+        best = (old["serial"], hashlib.sha256(ACCEPTED.read_bytes()).hexdigest())
+    return best
+
+
 def accept(data: bytes, sig: bytes) -> dict:
     """
     Verify a manifest and make it the accepted one. A lower serial than the
-    accepted manifest's is a replay; the same serial must be the same bytes.
+    highest ever accepted is a replay; the same serial must be the same bytes.
     """
     m = verify(data, sig)
-    old = accepted()
-    if old is not None:
-        if m["serial"] < old["serial"]:
-            raise Refused("manifest serial %d is older than the accepted %d" % (m["serial"], old["serial"]))
-        if m["serial"] == old["serial"]:
-            if data != ACCEPTED.read_bytes():
-                raise Refused("manifest serial %d was already accepted with other contents" % m["serial"])
-            return m
-    ACCEPTED.parent.mkdir(parents=True, exist_ok=True)
-    for path, blob in ((ACCEPTED_SIG, sig), (ACCEPTED, data)):
-        tmp = path.with_name(path.name + ".new")
-        tmp.write_bytes(blob)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
+    digest = hashlib.sha256(data).hexdigest()
+    with _locked():
+        serial, seen = high_water()
+        if m["serial"] < serial:
+            raise Refused("manifest serial %d is older than the accepted %d" % (m["serial"], serial))
+        if m["serial"] == serial and seen is not None and digest != seen:
+            raise Refused("manifest serial %d was already accepted with other contents" % m["serial"])
+        ACCEPTED.parent.mkdir(parents=True, exist_ok=True)
+        # The mark first: from here on nothing older is accepted, whatever
+        # happens to the pair below.
+        _write(HIGH, (json.dumps({"serial": m["serial"], "sha256": digest}) + "\n").encode())
+        _write(ACCEPTED_SIG, sig)
+        _write(ACCEPTED, data)
     return m
 
 
@@ -260,9 +305,7 @@ def record() -> dict:
 
 def _save_record(d: dict) -> None:
     RECORD.parent.mkdir(parents=True, exist_ok=True)
-    tmp = RECORD.with_name(RECORD.name + ".new")
-    tmp.write_text(json.dumps(d, indent=2, sort_keys=True) + "\n")
-    os.replace(tmp, RECORD)
+    _write(RECORD, (json.dumps(d, indent=2, sort_keys=True) + "\n").encode())
 
 
 def packaged(ident: str, root: Path | None = None) -> bool:
@@ -361,7 +404,18 @@ def _systemctl(*args) -> int:
         return 1
 
 
-def install(ident: str, m: dict | None = None, root: Path | None = None, get=_get,
+def install(*a, **kw) -> dict:
+    """Install or update a driver; see _install. One change at a time."""
+    with _locked():
+        return _install(*a, **kw)
+
+
+def remove(*a, **kw) -> None:
+    with _locked():
+        _remove(*a, **kw)
+
+
+def _install(ident: str, m: dict | None = None, root: Path | None = None, get=_get,
             have: str | None = None, is_packaged=packaged, restart=_systemctl) -> dict:
     """
     Install or update the driver the accepted manifest names. The new
@@ -416,13 +470,17 @@ def install(ident: str, m: dict | None = None, root: Path | None = None, get=_ge
                   "installed": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     _save_record(rec)
     # A running driver picks up the new files; a stopped one stays stopped.
+    # A port driver has no unit of its own: its carrier builds its inbound,
+    # routes and firewall from it at start, so the carrier is what restarts.
     if o == "signed":
-        restart("try-restart", "shunt-driver@%s.service" % ident)
+        unit = (new.get("port") or {}).get("host") if new["kind"] == "port" else ident
+        if unit:
+            restart("try-restart", "shunt-driver@%s.service" % unit)
     return {"id": ident, "version": d["version"], "label": new.get("label", ident),
             "updated": o == "signed"}
 
 
-def remove(ident: str, root: Path | None = None, is_packaged=packaged, active=None) -> None:
+def _remove(ident: str, root: Path | None = None, is_packaged=packaged, active=None) -> None:
     root = root or r.DRIVERS
     if not r.ID_RE.match(ident or ""):
         raise Refused("not a driver id: %r" % ident)

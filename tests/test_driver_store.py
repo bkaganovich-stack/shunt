@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,8 @@ def store(tmp_path, monkeypatch, key):
     monkeypatch.setattr(ds, "ACCEPTED", cfg / "manifest.json")
     monkeypatch.setattr(ds, "ACCEPTED_SIG", cfg / "manifest.json.sig")
     monkeypatch.setattr(ds, "RECORD", cfg / "drivers-signed.json")
+    monkeypatch.setattr(ds, "HIGH", cfg / "manifest-serial.json")
+    monkeypatch.setattr(ds, "LOCK", cfg / "driver-store.lock")
     monkeypatch.setattr(r, "DRIVERS", root)
     return root
 
@@ -515,3 +518,63 @@ def test_a_beta_reads_the_beta_branch_and_a_release_reads_main(monkeypatch):
     assert "/beta/components/manifest.json" in ds.manifest_url()
     monkeypatch.setattr(ds, "shunt_version", lambda: "2.34.0")
     assert "/main/components/manifest.json" in ds.manifest_url()
+
+
+def test_a_write_cut_short_still_refuses_an_older_manifest(store, key):
+    """The pair no longer verifying must not reset the serial check."""
+    five = blob(manifest(5))
+    ds.accept(five, sign(key[0], five))
+    ds.ACCEPTED_SIG.write_bytes(b"cut short")        # as if the pair were half written
+    assert ds.accepted() is None
+    one = blob(manifest(1))
+    with pytest.raises(ds.Refused, match="older"):
+        ds.accept(one, sign(key[0], one))
+    other5 = blob(dict(manifest(5), issued="2026-12-09T00:00:00Z"))
+    with pytest.raises(ds.Refused, match="other contents"):
+        ds.accept(other5, sign(key[0], other5))
+    ds.accept(five, sign(key[0], five))              # the same one repairs the pair
+    assert ds.accepted()["serial"] == 5
+
+
+def test_concurrent_installs_keep_both_in_the_record(store):
+    import threading
+    a, b = archive(), archive("socksy")
+    m = manifest(socksx=entry(a), socksy=dict(entry(b), url="https://example.invalid/y.tar.gz"))
+    files = {"https://example.invalid/x.tar.gz": a, "https://example.invalid/y.tar.gz": b}
+    orig = ds.record
+
+    def slow_record():
+        d = orig()
+        time.sleep(0.05)              # widen the read-modify-write window
+        return d
+    ds_record = slow_record
+    import unittest.mock as um
+    with um.patch.object(ds, "record", ds_record):
+        errs = []
+
+        def go(i):
+            try:
+                ds.install(i, m, get=getter(files), have="2.34.0", is_packaged=not_packaged)
+            except Exception as e:      # pragma: no cover - the assertion reports it
+                errs.append(e)
+        ts = [threading.Thread(target=go, args=(i,)) for i in ("socksx", "socksy")]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+    assert errs == []
+    assert sorted(ds.record()) == ["socksx", "socksy"]
+
+
+def test_updating_a_port_driver_restarts_its_carrier(store):
+    url = "https://example.invalid/x.tar.gz"
+    port = {"id": "warpy", "label": "Port", "kind": "port", "contract": 1,
+            "port": {"host": "amnezia", "port": 1099, "via": {"socks": "10.99.0.2:40001"}}}
+    assert r.validate(port) == []
+    a = archive("warpy", files={"driver.json": json.dumps(port).encode()})
+    calls = []
+    ds.install("warpy", manifest(warpy=entry(a)), get=getter({url: a}), have="2.34.0",
+               is_packaged=not_packaged, restart=lambda *x: calls.append(x))
+    assert calls == []                # a new driver is off: nothing restarts
+    b = archive("warpy", files={"driver.json": json.dumps(dict(port, label="Port 2")).encode()})
+    ds.install("warpy", manifest(2, warpy=entry(b, "2")), get=getter({url: b}), have="2.34.0",
+               is_packaged=not_packaged, restart=lambda *x: calls.append(x))
+    assert calls == [("try-restart", "shunt-driver@amnezia.service")]
