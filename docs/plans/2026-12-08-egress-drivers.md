@@ -464,6 +464,34 @@ probes again, going back by itself if an egress that answered stops answering;
   in 6 s and exited in France. `bypass` is an input, `obfuscation` by
   default.
 
+### Corrections from step 6 (OpenVPN)
+
+- Added as `drivers/openvpn` (manifest, adapter, README) and tests, with no
+  change to the runner, the units or the web interface. The only other edits
+  are tests that listed the shipped egresses: OpenVPN joins the end of the
+  default order, switched off.
+- The client is the distribution's `/usr/sbin/openvpn`, not `{bin}`. Shunt
+  does not install the package, and until it is installed the driver does
+  not start.
+- The command line, which comes after `--config` and so wins over the file,
+  fixes `--dev ovpn0 --dev-type tun --route-noexec --script-security 1`. It
+  also passes `--disable-dco`, because the sandbox has
+  `ProtectKernelModules=` and DCO would need the kernel's ovpn module. The
+  device is `ovpn0`, not the sketch's `tun0`, so it is never confused with
+  sing-box's `tun0` on the host.
+- The adapter runs before the client, in the namespace, without
+  capabilities. It pins every `remote` (in `<connection>` blocks too) to its
+  IPv4 address over DoH and turns IPv6 transports into IPv4. It drops what
+  the runner or the sandbox owns, refuses what cannot work (TAP, certificates
+  in separate files, `config` includes, a required login that is missing),
+  and keeps inline blocks byte for byte. OpenVPN sets the pushed address
+  itself, so the adapter gives no `ADDRESS`, only `ENDPOINTS` and the
+  optional `MTU`.
+- The login, like the password, is a stored input, so both are under
+  **Доступ** and neither is in `settings.json`. The sketch had the login as
+  plain text. They reach the client as a file in its run directory, mode
+  0600, owned by the driver's user.
+
 ### Corrections from step 5 (catalog and forms)
 
 - AdGuard is the one built-in egress. Every other entry is read from the

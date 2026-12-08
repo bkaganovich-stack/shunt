@@ -54,7 +54,7 @@ def world(monkeypatch, tmp_path):
 class TestCatalog:
     def test_the_shipped_drivers_make_the_same_catalog_as_before(self):
         c = eg.CATALOG
-        assert set(c) == {"adguard", "amnezia", "trusttunnel", "fptn", "warp"}
+        assert set(c) == {"adguard", "amnezia", "trusttunnel", "fptn", "warp", "openvpn"}
         assert (c["amnezia"]["host"], c["amnezia"]["port"], c["amnezia"]["unit"]) == \
             ("192.168.244.6", 1083, "shunt-driver@amnezia.service")
         assert (c["trusttunnel"]["host"], c["trusttunnel"]["port"]) == ("192.168.244.10", 1084)
@@ -77,8 +77,9 @@ class TestCatalog:
     def test_it_joins_the_order_after_the_usual_ones_and_before_keys(self, world):
         s = {"vpn_servers": [{"id": "k1", "key": "ss://x", "socks_port": 11001}],
              "egress_order": ["fptn", "adguard"]}
-        assert eg.order(s) == ["fptn", "adguard", "amnezia", "trusttunnel", "warp", "demo", "key-k1"]
-        assert eg.order({}) == ["adguard", "amnezia", "trusttunnel", "fptn", "warp", "demo"]
+        assert eg.order(s) == ["fptn", "adguard", "amnezia", "trusttunnel", "warp", "demo", "openvpn",
+                               "key-k1"]
+        assert eg.order({}) == ["adguard", "amnezia", "trusttunnel", "fptn", "warp", "demo", "openvpn"]
 
     def test_a_saved_place_is_kept(self, world):
         assert eg.order({"egress_order": ["demo", "adguard"]})[:2] == ["demo", "adguard"]

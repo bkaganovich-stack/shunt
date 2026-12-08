@@ -1,0 +1,173 @@
+#!/usr/bin/python3 -I
+"""
+OpenVPN's adapter: the user's .ovpn, into a config the sandboxed client can run.
+
+    adapter <credentials dir> <run dir>   (inputs as JSON on stdin)
+
+Runs in the namespace before the client. The namespace has no resolver, so
+every `remote` is pinned to its IPv4 address, asked over DoH from here, and
+the addresses go to the runner as ENDPOINTS (their routes via the veth). The
+runner owns the interface and the routes, and the client runs with
+--script-security 1, so what a provider's file says about either, or about
+scripts, plugins, logs and users, is dropped. What cannot work in the
+sandbox is refused in one line: a TAP device, or a certificate or key kept
+in a file of its own rather than inline. A login and password, when given,
+go to a file only the client's user can read.
+"""
+import ipaddress
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, "/opt/shunt/scripts")
+
+# The runner and the command line decide these; a provider's file may not.
+DROP = {
+    "dev", "dev-type", "dev-node", "route-noexec", "route-nopull", "script-security",
+    "daemon", "log", "log-append", "status", "status-version", "writepid", "syslog",
+    "user", "group", "chroot", "cd", "management", "management-client",
+    "management-hold", "management-query-passwords", "management-signal",
+    "up", "down", "route-up", "route-pre-down", "ipchange", "tls-verify",
+    "learn-address", "client-connect", "client-disconnect", "auth-user-pass-verify",
+    "plugin", "setenv", "setenv-safe", "up-delay", "down-pre", "up-restart",
+    "disable-dco", "remote-random-hostname", "iproute", "verb", "mute",
+    "redirect-gateway", "route", "route-ipv6", "route-gateway", "block-outside-dns",
+    "register-dns", "dhcp-option", "pull-filter",
+}
+# Files the client could not reach: it sees only its own credentials and run
+# directory. Each has an inline form (<ca>...</ca>), which is kept.
+FILES = {"ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "pkcs12",
+         "secret", "crl-verify", "extra-certs", "dh", "http-proxy-user-pass", "askpass", "config"}
+REMOTE_PROTOS = {"udp", "udp4", "tcp", "tcp4", "tcp-client", "tcp4-client"}
+
+
+class Refused(ValueError):
+    pass
+
+
+def adapt(text, resolve, auth_file=None):
+    """(client config, [endpoint addresses]). Raises Refused in the user's words."""
+    text = text.replace("\r\n", "\n")
+    if re.search(r"(?mi)^\s*-{0,2}dev(-type)?\s+tap", text):
+        raise Refused("TAP не поддерживается, только TUN")
+    out, endpoints, inline, needs_auth, has_auth_inline = [], [], None, False, False
+    skip = False                          # inside an inline block that is dropped
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if inline:
+            if not skip:
+                out.append(raw)
+            if line.lower() == "</%s>" % inline:
+                inline, skip = None, False
+            continue
+        m = re.match(r"^<([a-z0-9-]+)>$", line, re.I)
+        if m:
+            tag = m.group(1).lower()
+            if tag != "connection":
+                inline = tag
+                # The login given on the page replaces one in the file.
+                skip = tag == "auth-user-pass" and bool(auth_file)
+                has_auth_inline = has_auth_inline or tag == "auth-user-pass"
+            if not skip:
+                out.append(raw)
+            continue
+        if not line or line[0] in "#;" or re.match(r"^</connection>$", line, re.I):
+            out.append(raw)
+            continue
+        words = line.split()
+        opt = words[0].lower().lstrip("-")
+        if opt in DROP:
+            continue
+        if opt in FILES:
+            if len(words) > 1 and opt != "config" and not (opt == "tls-auth" and words[1] == "[inline]"):
+                raise Refused("%s — отдельный файл; встройте его в .ovpn (<%s>…</%s>)" % (opt, opt, opt))
+            if opt == "config":
+                raise Refused("config — подключение другого файла не поддерживается")
+            out.append(raw)
+            continue
+        if opt == "auth-user-pass":
+            needs_auth = True
+            continue
+        if opt == "proto" and len(words) > 1:
+            proto = words[1].lower()
+            if proto not in REMOTE_PROTOS and proto not in ("udp6", "tcp6", "tcp6-client"):
+                raise Refused("proto %s не поддерживается" % words[1])
+            # IPv4 only: the namespace has no IPv6 route out.
+            out.append("proto " + proto.replace("6", "4"))
+            continue
+        if opt == "remote":
+            if len(words) < 2:
+                raise Refused("remote без адреса")
+            try:
+                addr = resolve(words[1])
+                ipaddress.IPv4Address(addr)
+            except ValueError as e:
+                raise Refused("не удалось узнать адрес %s: %s" % (words[1], e)) from None
+            rest = words[2:]
+            if len(rest) > 1 and rest[1].lower() not in REMOTE_PROTOS:
+                if rest[1].lower() in ("udp6", "tcp6", "tcp6-client"):
+                    rest[1] = rest[1].lower().replace("6", "4")
+                else:
+                    raise Refused("remote %s: протокол %s не поддерживается" % (words[1], rest[1]))
+            out.append(" ".join(["remote", addr] + rest))
+            if addr not in endpoints:
+                endpoints.append(addr)
+            continue
+        out.append(raw)
+    if inline:
+        raise Refused("блок <%s> не закрыт" % inline)
+    if not endpoints:
+        raise Refused("в файле нет ни одного remote — некуда подключаться")
+    if auth_file:
+        out.append("auth-user-pass %s" % auth_file)
+    elif needs_auth and not has_auth_inline:
+        raise Refused("сервер спрашивает логин и пароль — задайте их")
+    return "\n".join(out).strip() + "\n", endpoints
+
+
+def _read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def main(argv):
+    if len(argv) != 3:
+        print(__doc__.strip().splitlines()[3].strip(), file=sys.stderr)
+        return 2
+    cred, run = argv[1:]
+    try:
+        inputs = json.load(sys.stdin) or {}
+    except ValueError:
+        inputs = {}
+    os.umask(0o077)
+    import egress_config as ec
+    user = (_read(os.path.join(cred, "user")) or "").strip()
+    password = (_read(os.path.join(cred, "pass")) or "").strip()
+    auth = None
+    if user or password:
+        if not (user and password):
+            print("openvpn adapter: нужны и логин, и пароль", file=sys.stderr)
+            return 1
+        auth = os.path.join(run, "auth")
+    try:
+        conf, endpoints = adapt(_read(os.path.join(cred, "ovpn")) or "", ec.resolve4_doh, auth)
+    except Refused as e:
+        print("openvpn adapter: %s" % e, file=sys.stderr)
+        return 1
+    if auth:
+        with open(auth, "w") as f:
+            f.write("%s\n%s\n" % (user, password))
+    with open(os.path.join(run, "client.ovpn"), "w") as f:
+        f.write(conf)
+    print("ENDPOINTS=%s" % ",".join(endpoints))
+    if inputs.get("mtu"):
+        print("MTU=%d" % int(inputs["mtu"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
