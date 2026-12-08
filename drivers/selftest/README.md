@@ -8,6 +8,12 @@ does (namespace, veth, NAT, fail-closed rules, the sandboxed client and bridge
 units, credentials, supervision) on a real gateway without touching the
 egresses that carry the house.
 
+It resolves names itself (1.1.1.1, 8.8.8.8): inside the namespace the host's
+resolv.conf points at 127.0.0.1, which there is the namespace's own loopback
+with nothing on it -- a client that relies on the system resolver gets no
+answers. (FPTN's `dns.client: host-doh` is the runner's answer for clients
+that cannot be given a resolver of their own.)
+
 `internal: true` keeps it out of the egress list and the fallback order.
 Start it by hand, check it, stop it:
 

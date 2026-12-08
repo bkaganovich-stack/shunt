@@ -1,3 +1,11 @@
+shunt (2.34.0~beta2) unstable; urgency=low
+
+  * The selftest driver resolves names itself. On the gateway its client
+    used the host's resolv.conf (127.0.0.1), which inside the namespace is
+    the namespace's own loopback: SOCKS by IP worked, by name did not.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 16:38:13 +0300
+
 shunt (2.34.0~beta1) unstable; urgency=low
 
   * Beta. The egress driver runner, step 1 of the egress-drivers plan
