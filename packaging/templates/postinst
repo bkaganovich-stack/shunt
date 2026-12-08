@@ -20,13 +20,10 @@ done
 # Egresses that run as drivers (egress_run.py, shunt-driver@). Each moved off
 # shunt-egress@ in its own release; MIGRATED lists them, and the first
 # install that has them takes over the old unit's state (below).
+# Their enablement is the user's (the egress page enables or disables them)
+# and is never forced here; the ones running are restarted on upgrade (below).
 MIGRATED="trusttunnel"
-DRIVERS=""
-for n in $MIGRATED; do
-    [ -n "$(ls -A "/opt/shunt/config/egress/$n" 2>/dev/null)" ] || continue
-    DRIVERS="$DRIVERS shunt-driver@$n.service"
-done
-UNITS="$UNITS$EGRESSES$DRIVERS"
+UNITS="$UNITS$EGRESSES"
 
 # Units the package must keep out of the way. Both exist for the same reason:
 # Shunt runs the same software itself, differently. hostapd is started by
@@ -397,6 +394,19 @@ case "$1" in
         done
     fi
 
+    # Drivers that run pick up the new runner and manifests. Enabled ones that
+    # do not run are started: 2.34.0~beta1-beta4's prerm stopped every driver
+    # on any upgrade, so a driver the user keeps on may be down right now.
+    if [ "$MIGRATE" = 0 ] && [ -n "$2" ]; then
+        for u in $(systemctl list-units --plain --no-legend --state=active 'shunt-driver@*' 2>/dev/null | awk '{print $1}'); do
+            systemctl restart "$u" >/dev/null 2>&1 || true
+        done
+        for f in /etc/systemd/system/multi-user.target.wants/shunt-driver@*.service; do
+            [ -e "$f" ] || [ -L "$f" ] || continue
+            u=$(basename "$f")
+            systemctl is-active --quiet "$u" 2>/dev/null || systemctl start "$u" >/dev/null 2>&1 || true
+        done
+    fi
     for u in $START_DRIVERS; do
         systemctl start "$u" >/dev/null 2>&1 || true
     done

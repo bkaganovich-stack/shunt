@@ -1,3 +1,15 @@
+shunt (2.34.0~beta5) unstable; urgency=low
+
+  * Upgrades keep drivers running: prerm stops them only when the package
+    goes or is replaced by a version from before drivers; postinst
+    restarts the running ones and starts enabled ones that are down (the
+    prerm of beta1-beta4 stopped them on every upgrade). Driver enablement
+    is never forced by postinst; it is the egress page's.
+  * TrustTunnel's protocol falls back to the old config/egress/trusttunnel/
+    upstream file when the settings have none, as egress-netns.sh did.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 17:11:22 +0300
+
 shunt (2.34.0~beta4) unstable; urgency=low
 
   * TrustTunnel runs as a driver (step 2 of the egress-drivers plan):

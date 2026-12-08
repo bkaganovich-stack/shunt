@@ -693,10 +693,7 @@ class TestContractRefinements:
     def test_when(self):
         assert any("adapter.when" in x for x in er.validate(dict(OPENVPN, adapter={"when": "later"})))
 
-    def test_file_only_for_files_and_secrets(self):
-        m = copy.deepcopy(OPENVPN)
-        m["inputs"][1]["file"] = "user.txt"
-        assert any("only a file or secret" in x for x in er.validate(m))
+    def test_file_is_a_plain_name(self):
         m = copy.deepcopy(OPENVPN)
         m["inputs"][0]["file"] = "../settings.json"
         assert any("a plain file name" in x for x in er.validate(m))
@@ -707,8 +704,40 @@ class TestContractRefinements:
         assert any("port.via.socks" in x for x in er.validate(m))
 
 
+class TestLegacyUpstream:
+    def make(self, env, upstream=None, params=None):
+        e = er.Egress(shipped("trusttunnel"), er.slot("trusttunnel"), FakeSystem())
+        d = env / "config" / "egress" / "trusttunnel"
+        d.mkdir(parents=True)
+        (d / "endpoint.toml").write_text("x")
+        if upstream is not None:
+            (d / "upstream").write_text(upstream)
+        (env / "config" / "settings.json").write_text(
+            json.dumps({"egresses": {"trusttunnel": {"params": params or {}}}}))
+        return er.inputs_of(e)[0]["protocol"]
+
+    def test_the_old_file_is_honoured(self, env):
+        assert self.make(env, "http2\n") == "http2"
+
+    def test_settings_win_over_it(self, env):
+        assert self.make(env, "http2", {"protocol": "http3"}) == "http3"
+
+    def test_garbage_falls_back_to_the_default(self, env):
+        assert self.make(env, "quic") == "http3"
+
+
 class TestMigration:
     post = (ROOT / "packaging/templates/postinst").read_text()
+    pre = (ROOT / "packaging/templates/prerm").read_text()
+
+    def test_upgrades_leave_drivers_running_and_restart_them(self):
+        assert "dpkg --compare-versions \"${2:-0}\" lt 2.34.0~beta1 && drivers_go=1" in self.pre
+        assert "--state=active 'shunt-driver@*'" in self.post
+        # beta1-beta4's own prerm stops them anyway: enabled ones come back.
+        assert "multi-user.target.wants/shunt-driver@*.service" in self.post
+
+    def test_driver_enablement_is_never_forced(self):
+        assert "$DRIVERS" not in self.post
 
     def test_trusttunnel_is_migrated_not_restarted_under_the_old_unit(self):
         assert 'MIGRATED="trusttunnel"' in self.post

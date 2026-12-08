@@ -268,8 +268,6 @@ def validate(m) -> list[str]:
         if "choices" in inp and t != "choice":
             errs.append("%s.choices: only for a choice" % w)
         if "file" in inp:
-            if not (t == "file" or inp.get("secret")):
-                errs.append("%s.file: only a file or secret input is kept in a file" % w)
             if not (isinstance(inp["file"], str) and re.match(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$", inp["file"])):
                 errs.append("%s.file: a plain file name" % w)
 
@@ -573,6 +571,21 @@ def expand(e: Egress, argv: list[str]) -> str:
     return " ".join(words)
 
 
+def _plain_from_file(path: Path, inp: dict):
+    try:
+        v = path.read_text().strip()
+    except OSError:
+        return None
+    t = inp["type"]
+    if t == "choice":
+        return v if v in inp["choices"] else None
+    if t == "int":
+        return int(v) if re.fullmatch(r"-?\d+", v) else None
+    if t == "bool":
+        return {"true": True, "false": False, "1": True, "0": False}.get(v.lower())
+    return v or None
+
+
 def inputs_of(e: Egress) -> tuple[dict, list[tuple[str, Path]]]:
     """
     (plain inputs with defaults, [(credential name, file)]). Files and secret
@@ -595,6 +608,10 @@ def inputs_of(e: Egress) -> tuple[dict, list[tuple[str, Path]]]:
                 raise RuntimeError("%s: required input %s is missing (%s)" % (e.id, k, f))
         elif k in params:
             plain[k] = params[k]
+        elif "file" in inp and _plain_from_file(CFG / "egress" / e.id / inp["file"], inp) is not None:
+            # A value an older Shunt kept in a file of its own (TrustTunnel's
+            # "upstream"), used until the settings say otherwise.
+            plain[k] = _plain_from_file(CFG / "egress" / e.id / inp["file"], inp)
         elif "default" in inp:
             plain[k] = inp["default"]
         elif inp.get("required"):

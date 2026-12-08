@@ -385,7 +385,9 @@ probes again, going back by itself if an egress that answered stops answering;
 ### Corrections from step 2 (TrustTunnel)
 
 - `inputs[].file`: the stored file's name when it is not the key
-  (`endpoint.toml`, as the interface has always written it).
+  (`endpoint.toml`, as the interface has always written it). On a plain
+  input it names a file an older Shunt kept the value in (TrustTunnel's
+  `upstream`), read after the settings and before the default.
 - `adapter.when`: `before` the client (default) or `after` it is ready.
   Step 1 tied the order to `in_namespace`, but TrustTunnel's adapter needs
   the namespace's network (to resolve the endpoint over DoH: the namespace
