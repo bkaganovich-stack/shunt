@@ -50,6 +50,23 @@ LAN_IP=$(ip -4 addr show "$LAN_IF" 2>/dev/null | grep -oP '(?<=inet )\d+\.\d+\.\
 
 AGVPN_SOCKS_PORT=${AGVPN_SOCKS_PORT:-1081}
 
+# Resolvers that must be reached directly, never through the tunnel: the
+# provider's, from the DHCP lease, and the ones the user set for direct names
+# (dns.upstream_ru). dnsmasq asks the latter for every direct name; without a
+# rule here its queries are TPROXYed into xray, and when the provider's own
+# resolvers stop answering (2026-12-08) a fallback added in settings would
+# not help.
+direct_dns() {
+    {
+        grep -hs '^DNS=' /run/systemd/netif/leases/* 2>/dev/null | cut -d= -f2 | tr ' ' '\n' | head -4
+        python3 -I -c 'import json,sys
+try:
+    print("\n".join(json.load(open(sys.argv[1])).get("dns", {}).get("upstream_ru", [])[:8]))
+except Exception:
+    pass' /opt/shunt/config/settings.json 2>/dev/null
+    } | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | sort -u
+}
+
 flush_rules() {
     iptables -t mangle -D PREROUTING -j XRAY_PREROUTING 2>/dev/null || true
     iptables -t mangle -D OUTPUT     -j XRAY_OUTPUT     2>/dev/null || true
@@ -63,8 +80,7 @@ flush_rules() {
     iptables -t mangle -X XRAY_ACCT 2>/dev/null || true
     ip rule  del fwmark $TPROXY_MARK table 100 2>/dev/null || true
     ip rule  del to 1.1.1.1/32 priority 50 lookup main 2>/dev/null || true
-    for _dns in $(grep -hs '^DNS=' /run/systemd/netif/leases/* 2>/dev/null \
-                  | cut -d= -f2 | tr ' ' '\n' | grep -E '^[0-9.]+$' | head -4); do
+    for _dns in $(direct_dns); do
         ip rule del to "$_dns/32" priority 50 lookup main 2>/dev/null || true
     done
     ip rule  del to 1.0.0.1/32 priority 50 lookup main 2>/dev/null || true
@@ -157,8 +173,7 @@ ip rule  add to 1.1.1.1/32 priority 50 lookup main 2>/dev/null || true
 # blocks or resets public DoH these are the only names the box can resolve, and
 # without a rule of their own the queries disappear into the tunnel -- which
 # cannot come up, because bringing it up needs a name resolved first.
-for _dns in $(grep -hs '^DNS=' /run/systemd/netif/leases/* 2>/dev/null \
-              | cut -d= -f2 | tr ' ' '\n' | grep -E '^[0-9.]+$' | head -4); do
+for _dns in $(direct_dns); do
     ip rule add to "$_dns/32" priority 50 lookup main 2>/dev/null || true
 done
 ip rule  add to 1.0.0.1/32 priority 50 lookup main 2>/dev/null || true

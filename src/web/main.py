@@ -1346,6 +1346,7 @@ def apply_dns_config(dns: dict, settings: Optional[dict] = None) -> tuple[bool, 
         else:
             conf = build_dnsmasq_conf(dns)
         DNS_CONF.write_text(conf)
+        _direct_dns_rules(dns)
         r = subprocess.run(["systemctl", "restart", "dnsmasq"],
                            capture_output=True, text=True, timeout=10)
         if r.returncode != 0:
@@ -1353,6 +1354,28 @@ def apply_dns_config(dns: dict, settings: Optional[dict] = None) -> tuple[bool, 
         return True, ""
     except Exception as e:
         return False, str(e)
+
+
+def _direct_dns_rules(dns: dict) -> None:
+    """
+    The resolvers for direct names reached directly, as iptables.sh does at
+    start (direct_dns): a resolver added here would otherwise be asked
+    through the tunnel until the next restart of the datapath.
+    """
+    try:
+        have = subprocess.run(["ip", "rule", "show", "priority", "50"],
+                              capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return
+    for ip in dns.get("upstream_ru", []):
+        try:
+            ipaddress.IPv4Address(ip)
+        except ValueError:
+            continue
+        if re.search(r"\bto %s\b" % re.escape(ip), have):
+            continue
+        subprocess.run(["ip", "rule", "add", "to", ip + "/32", "priority", "50", "lookup", "main"],
+                       capture_output=True, timeout=5)
 
 _dns_sync_lock = threading.Lock()
 

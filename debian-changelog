@@ -13,6 +13,12 @@ shunt (2.34.0~beta11) unstable; urgency=low
     an unverified download over a dpkg-owned file and never checked the
     result. Stage 2 brings updates with verification and rollback.
   * Manifest no. 2 vets the versions now in the packages.
+  * Resolvers set for direct names (dns.upstream_ru) are reached directly,
+    like the provider's from the DHCP lease: iptables.sh gives each one an
+    ip rule, and saving DNS settings adds a missing one at once. On
+    2026-12-08 the provider's resolvers stopped answering and every direct
+    name failed for the house; Yandex DNS added as a fallback in settings
+    would otherwise have been asked through the tunnel.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 22:00:00 +0300
 
