@@ -27,7 +27,7 @@ def direct_dns(tmp_path, lease, settings):
 
 def test_lease_and_settings_resolvers_both_go_direct(tmp_path):
     got = direct_dns(tmp_path, "DNS=213.234.193.1 85.21.2.1\n",
-                     {"dns": {"upstream_ru": ["213.234.193.1", "77.88.8.8", "not-an-ip", "77.88.8.1"]}})
+                     {"dns": {"upstream_ru": ["213.234.193.1", "77.88.8.8", "not-an-ip", "77.88.8.1#5353"]}})
     assert got == ["213.234.193.1", "77.88.8.1", "77.88.8.8", "85.21.2.1"]
 
 
@@ -44,6 +44,7 @@ def test_saving_dns_settings_adds_the_missing_rules(monkeypatch):
         out = "50:\tfrom all to 213.234.193.1 lookup main\n" if argv[:2] == ["ip", "rule"] and "show" in argv else ""
         return SimpleNamespace(stdout=out, returncode=0)
     monkeypatch.setattr(m.subprocess, "run", run)
-    m._direct_dns_rules({"upstream_ru": ["213.234.193.1", "77.88.8.8", "bad"]})
+    m._direct_dns_rules({"upstream_ru": ["213.234.193.1", "77.88.8.8", "bad", "77.88.8.1#5353"]})
     adds = [a for a in runs if "add" in a]
-    assert adds == [["ip", "rule", "add", "to", "77.88.8.8/32", "priority", "50", "lookup", "main"]]
+    assert adds == [["ip", "rule", "add", "to", "77.88.8.8/32", "priority", "50", "lookup", "main"],
+                    ["ip", "rule", "add", "to", "77.88.8.1/32", "priority", "50", "lookup", "main"]]

@@ -64,7 +64,7 @@ try:
     print("\n".join(json.load(open(sys.argv[1])).get("dns", {}).get("upstream_ru", [])[:8]))
 except Exception:
     pass' /opt/shunt/config/settings.json 2>/dev/null
-    } | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | sort -u
+    } | cut -d'#' -f1 | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | sort -u
 }
 
 flush_rules() {

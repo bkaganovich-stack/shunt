@@ -1368,6 +1368,7 @@ def _direct_dns_rules(dns: dict) -> None:
     except (OSError, subprocess.SubprocessError):
         return
     for ip in dns.get("upstream_ru", []):
+        ip = str(ip).split("#", 1)[0]          # dnsmasq's address#port
         try:
             ipaddress.IPv4Address(ip)
         except ValueError:

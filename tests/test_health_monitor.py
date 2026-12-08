@@ -409,6 +409,21 @@ class TestResolverRulesFollowTheLease:
         monkeypatch.setattr(hm, "log", logged.append)
         return calls, logged
 
+    def test_resolvers_for_direct_names_are_kept_and_added(self, monkeypatch, tmp_path):
+        """2026-12-08: Yandex DNS added to dns.upstream_ru as a fallback had its
+        rule deleted every cycle because the lease did not name it."""
+        rules = ("0:\tfrom all lookup local\n"
+                 "50:\tfrom all to 213.234.193.1 lookup main\n"
+                 "50:\tfrom all to 85.21.2.1 lookup main\n"
+                 "50:\tfrom all to 77.88.8.8 lookup main\n")
+        calls, logged = self._env(monkeypatch, tmp_path, rules)
+        (tmp_path / "settings.json").write_text(
+            '{"dns": {"upstream_ru": ["213.234.193.1", "85.21.2.1", "77.88.8.8", "77.88.8.1#5353", "x"]}}')
+        monkeypatch.setattr(hm, "SETTINGS", tmp_path / "settings.json")
+        hm.sync_resolver_rules()
+        changes = [c for c in calls if c[:2] == ("ip", "rule") and c[2] in ("add", "del")]
+        assert changes == [("ip", "rule", "add", "to", "77.88.8.1/32", "priority", "50", "lookup", "main")]
+
     def test_reads_the_resolvers_the_lease_names(self, monkeypatch, tmp_path):
         self._env(monkeypatch, tmp_path, "")
         assert hm.lease_resolvers() == ["213.234.193.1", "85.21.2.1"]

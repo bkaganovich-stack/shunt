@@ -19,6 +19,9 @@ shunt (2.34.0~beta11) unstable; urgency=low
     2026-12-08 the provider's resolvers stopped answering and every direct
     name failed for the house; Yandex DNS added as a fallback in settings
     would otherwise have been asked through the tunnel.
+  * health_monitor no longer deletes those rules: it kept only the lease's
+    resolvers and removed Yandex's rule within minutes. An address with a
+    port (77.88.8.8#5353) gets its rule too.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 22:00:00 +0300
 

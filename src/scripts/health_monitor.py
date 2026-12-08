@@ -351,6 +351,24 @@ def lease_resolvers() -> list[str]:
                         out.append(a)
     return out[:4]
 
+def settings_resolvers() -> list[str]:
+    """
+    The resolvers the user set for direct names (dns.upstream_ru). iptables.sh
+    routes them directly too (direct_dns): on 2026-12-08 the provider's own
+    resolvers stopped answering, Yandex DNS was added here as a fallback, and
+    this monitor kept deleting its rules because the lease did not name it.
+    """
+    try:
+        ru = json.loads(SETTINGS.read_text()).get("dns", {}).get("upstream_ru", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for a in ru:
+        a = a.split("#", 1)[0] if isinstance(a, str) else ""      # dnsmasq's address#port
+        if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", a) and a not in out:
+            out.append(a)
+    return out[:8]
+
 def resolver_rules_present() -> set[str]:
     """Destinations of the priority-50 'to X lookup main' rules, fixed ones included."""
     got = set()
@@ -369,14 +387,19 @@ def sync_resolver_rules() -> None:
     answer. With no lease at all, leave everything as it is: a stale resolver
     cannot be told from a current one.
     """
-    want = lease_resolvers()
+    lease = lease_resolvers()
+    chosen = settings_resolvers()
+    want = lease + [a for a in chosen if a not in lease]
     if not want:
         return
     have = resolver_rules_present()
     for a in want:
         if a not in have:
-            log(f"AUTO-FIX: ISP resolver {a} has no direct-route rule -> adding it")
+            who = "ISP resolver" if a in lease else "resolver for direct names"
+            log(f"AUTO-FIX: {who} {a} has no direct-route rule -> adding it")
             run("ip", "rule", "add", "to", f"{a}/32", "priority", "50", "lookup", "main")
+    if not lease:
+        return          # no lease: a stale resolver cannot be told from a current one
     for a in sorted(have - set(want) - FIXED_DIRECT_DST):
         log(f"AUTO-FIX: {a} is no longer an ISP resolver in the lease -> removing its rule")
         run("ip", "rule", "del", "to", f"{a}/32", "priority", "50", "lookup", "main")
