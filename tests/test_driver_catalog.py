@@ -283,3 +283,72 @@ def test_an_unconfigured_driver_cannot_be_switched_on(api):
     client, *_ = api
     r = client.put("/api/egresses", json={"enabled": {"demo": True}})
     assert r.status_code == 400
+
+
+# ── Forgetting what was uploaded ────────────────────────────────────────────
+
+def _upload(w, ident="demo", **files):
+    (w.egress / ident).mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (w.egress / ident / name).write_text(text)
+
+
+def test_forgetting_removes_every_stored_input_and_its_previous(api):
+    client, state, runs, w = api
+    _upload(w, token="t\n", **{"token.prev": "old\n"})
+    r = client.delete("/api/egresses/demo/inputs")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ok": True, "removed": 2}
+    assert not (w.egress / "demo").exists()
+    assert runs == []                                      # it was off: nothing to stop
+    rows = {e["id"]: e for e in client.get("/api/egresses").json()["egresses"]}
+    assert not rows["demo"]["configured"]
+
+
+def test_a_switched_on_egress_is_switched_off_first(api):
+    client, state, runs, w = api
+    _upload(w, token="t\n")
+    state.setdefault("egresses", {})["demo"] = {"enabled": True}
+    r = client.delete("/api/egresses/demo/inputs")
+    assert r.status_code == 200, r.text
+    assert state["egresses"]["demo"]["enabled"] is False
+    assert ["systemctl", "disable", "--now", "shunt-driver@demo.service"] in runs
+
+
+def test_the_egress_carrying_the_house_is_left_alone(api):
+    client, state, runs, w = api
+    _upload(w, token="t\n")
+    state.setdefault("egresses", {})["demo"] = {"enabled": True}
+    state["egress_active"] = "demo"
+    r = client.delete("/api/egresses/demo/inputs")
+    assert r.status_code == 400 and "трафик дома" in r.json()["detail"]
+    assert (w.egress / "demo" / "token").exists() and runs == []
+
+
+def test_the_last_egress_switched_on_is_left_alone(api):
+    client, state, runs, w = api
+    _upload(w, token="t\n")
+    state["adguard"]["enabled"] = False
+    state.setdefault("egresses", {})["demo"] = {"enabled": True}
+    state["egress_active"] = None
+    r = client.delete("/api/egresses/demo/inputs")
+    # The only egress on is the one the house goes through.
+    assert r.status_code == 400
+    assert state["egresses"]["demo"]["enabled"] is True
+    assert (w.egress / "demo" / "token").exists() and runs == []
+
+
+def test_a_link_is_dropped_not_the_file_it_names(api, tmp_path):
+    client, state, runs, w = api
+    target = tmp_path / "elsewhere"
+    target.write_text("keep\n")
+    (w.egress / "demo").mkdir(parents=True)
+    (w.egress / "demo" / "token").symlink_to(target)
+    assert client.delete("/api/egresses/demo/inputs").status_code == 200
+    assert not (w.egress / "demo" / "token").is_symlink() and target.read_text() == "keep\n"
+
+
+@pytest.mark.parametrize("ident,code", [("adguard", 404), ("warp", 404), ("nope", 404), ("fptn", 400)])
+def test_only_a_drivers_own_uploads_can_be_forgotten(api, ident, code):
+    client, *_ = api
+    assert client.delete("/api/egresses/%s/inputs" % ident).status_code == code
