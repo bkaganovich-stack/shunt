@@ -36,9 +36,24 @@ ACTION=$1; shift
 EGRESSES="adguard=127.0.0.1:1081 amnezia=192.168.244.6:1083 trusttunnel=192.168.244.10:1084
           warp=192.168.244.6:1086 fptn=192.168.244.2:1082"
 
-probe() {   # prints "name=ok|down" for every egress
+# The egresses switched off in the settings, by the installed Shunt's own
+# rule (egresses.enabled). Empty if it cannot be read: then every egress is
+# probed, as before.
+switched_off() {
+    python3 - 2>/dev/null <<'PY' || true
+import json, sys
+sys.path.insert(0, "/opt/shunt/web")
+import egresses as eg
+s = json.load(open("/opt/shunt/config/settings.json"))
+print(" ".join(e for e in eg.order(s) if not eg.enabled(s, e)))
+PY
+}
+
+probe() {   # prints "name=ok|down|off" for every egress; off = switched off
+    local off; off=" $(switched_off) "
     for e in $EGRESSES; do
         n=${e%%=*}; a=${e#*=}
+        case "$off" in *" $n "*) echo "$n=off"; continue ;; esac
         c=$(curl -s -o /dev/null -w '%{http_code}' -m 10 --socks5-hostname "$a" \
             https://www.google.com/generate_204 2>/dev/null || true)
         [ "$c" = 204 ] && echo "$n=ok" || echo "$n=down"
