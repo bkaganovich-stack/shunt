@@ -295,7 +295,7 @@ A driver's client runs third-party code, and its adapter runs code too. So:
   manifest lists driver archives with their sha256, and the gateway installs
   only what it names. This is how a new client ships without a Shunt release.
 - **A user's own driver**, unsigned, can be installed only with an explicit
-  "недоверенный драйвер" switch, is marked so everywhere it appears, and is
+  "untrusted driver" switch, is marked so everywhere it appears, and is
   never placed first in the order automatically.
 - **Binaries the user must bring** (commercial clients whose licence forbids
   redistribution) use `source: user`: the user uploads the file, its sha256 is
@@ -488,7 +488,7 @@ probes again, going back by itself if an egress that answered stops answering;
   itself, so the adapter gives no `ADDRESS`, only `ENDPOINTS` and the
   optional `MTU`.
 - The login, like the password, is a stored input, so both are under
-  **Доступ** and neither is in `settings.json`. The sketch had the login as
+  **Access** and neither is in `settings.json`. The sketch had the login as
   plain text. They reach the client as a file in its run directory, mode
   0600, owned by the driver's user.
 
@@ -568,15 +568,15 @@ on top of the same manifest.
   step 5. An update of a running driver restarts it (`try-restart`), and
   for a `port` driver its carrier, which builds the port's inbound at start; removal
   requires the egress to be off. Settings and stored inputs survive removal.
-- **Interface.** "Дополнительные драйверы" on the VPN servers page:
-  "Проверить" fetches, each row offers install, update or removal. The
+- **Interface.** "Additional drivers" on the VPN servers page:
+  "Check" fetches, each row offers install, update or removal. The
   catalog is cached ten minutes. A driver's card says it came signed.
 - **Maintainer side** (`tools/manifest.py`): `pack` (reproducible archive,
   checked by the runner), `set-driver` and `drop-driver` (bump the serial
   and drop the stale signature), `sign` (through ssh-agent), `verify` (as a
   gateway does). A test checks that the repository's manifest verifies
   against the shipped key.
-- **Not in 7a.** Unsigned user drivers behind the "недоверенный драйвер"
+- **Not in 7a.** Unsigned user drivers behind the "untrusted driver"
   switch, and `source: user` uploads, stay for later; the order rule
   "signed before unsigned" waits for them.
 
@@ -617,7 +617,7 @@ on top of the same manifest.
    interface too (one list), or stay a separate section?
 3. Where community drivers would come from, if ever: only via the signed
    manifest (maintainer-vetted), or also a user-supplied URL with the
-   "недоверенный" switch?
+   "untrusted" switch?
 4. Astrill: does its Linux client run headless?
 
 ## Effort
