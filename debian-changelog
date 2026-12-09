@@ -9,7 +9,7 @@ shunt (2.34.0~beta11) unstable; urgency=low
     Versions are compared as numbers, and a failure is confined to its row.
   * amneziawg-go always reports 0.0.20250522, so it is recognised by the
     sha256 of its binary from the manifest.
-  * The xray "Обновить" button and its endpoint are removed: it installed
+  * The xray "Update" button and its endpoint are removed: it installed
     an unverified download over a dpkg-owned file and never checked the
     result. Stage 2 brings updates with verification and rollback.
   * Manifest no. 2 vets the versions now in the packages.
@@ -22,6 +22,10 @@ shunt (2.34.0~beta11) unstable; urgency=low
   * health_monitor no longer deletes those rules: it kept only the lease's
     resolvers and removed Yandex's rule within minutes. An address with a
     port (77.88.8.8#5353) gets its rule too.
+  * needrestart no longer restarts the egress units (the drivers, their
+    client, bridge and adapter, and AdGuard VPN). On 2026-12-09 an
+    unattended library update had it restart the AmneziaWG driver that
+    carried the house, and the tunnel was down for 61 s.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 22:00:00 +0300
 

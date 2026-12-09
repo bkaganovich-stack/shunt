@@ -194,8 +194,8 @@ release xray is updated the way the rest are today.
   absent. "current" needs something to compare with; "update" only towards a
   newer vetted version; a pre-release tag is not a version.
 - **No daily job yet.** The self-update timer runs only when automatic
-  updates are on, so it is not the place. The check runs with "Проверить
-  обновления" and its result is cached with the rest of the update check.
+  updates are on, so it is not the place. The check runs with "Check for
+  updates" and its result is cached with the rest of the update check.
 - **The xray button** is gone, and so are its endpoint's body and
   `download_and_install_xray`; `POST /api/updates/xray-core` answers 410.
 
