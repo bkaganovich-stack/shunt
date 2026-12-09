@@ -8,6 +8,9 @@ manifest.py: the maintainer's side of the signed component manifest.
     tools/manifest.py set-driver <archive> --version V --url URL
                                 [--requires SHUNT_VERSION] [--label TEXT] [--summary TEXT]
         Name the archive in components/manifest.json and bump the serial.
+    tools/manifest.py set-component <name> --version V --branch B [--known SHA256=V ...]
+        Record a vetted component version (component-updates stage 1). --known
+        names a binary by its sha256 when the binary cannot say its version.
     tools/manifest.py drop-driver <id>
         Withdraw a driver from the manifest and bump the serial.
     tools/manifest.py sign [--key ~/.ssh/shunt_manifest_ed25519.pub]
@@ -116,6 +119,11 @@ def main(argv=None) -> int:
     p.add_argument("--requires")
     p.add_argument("--label")
     p.add_argument("--summary")
+    p = sub.add_parser("set-component")
+    p.add_argument("name")
+    p.add_argument("--version", required=True)
+    p.add_argument("--branch", required=True)
+    p.add_argument("--known", action="append", default=[])
     p = sub.add_parser("drop-driver")
     p.add_argument("id")
     p = sub.add_parser("sign")
@@ -142,6 +150,20 @@ def main(argv=None) -> int:
             if getattr(a, k):
                 e[k] = getattr(a, k)
         m.setdefault("drivers", {})[ident] = e
+        save_manifest(m)
+    elif a.cmd == "set-component":
+        m = load_manifest()
+        old = m.setdefault("components", {}).get(a.name, {})
+        e = {"version": a.version, "branch": a.branch}
+        known = dict(old.get("known", {}))
+        for k in a.known:
+            h, _, v = k.partition("=")
+            known[h.lower()] = v
+        if known:
+            e["known"] = known
+        if "amd64" in old and old.get("version") == a.version:
+            e["amd64"] = old["amd64"]
+        m["components"][a.name] = e
         save_manifest(m)
     elif a.cmd == "drop-driver":
         m = load_manifest()

@@ -1,6 +1,6 @@
 # Component updates from the interface: stages 1–2
 
-Status: proposal, 2026-12-07. Nothing here is built yet.
+Status: stage 1 built in 2.34.0~beta11 (2026-12-08); stage 2 not yet.
 
 Goal: the third-party parts of a gateway — xray, sing-box, the TrustTunnel
 client, amneziawg-go, AdGuard VPN CLI, FPTN — can be checked for new versions
@@ -172,6 +172,32 @@ release xray is updated the way the rest are today.
 - Comparison that never downgrades.
 - Rejection of a manifest with a bad signature or a stale serial.
 - Per-component errors.
+
+## Corrections from stage 1
+
+- **Where it lives.** `src/web/components.py`. The manifest is the one from
+  step 7a of the egress-drivers plan (`driver_store.fetch`, else the accepted
+  copy), so the vetted column only ever comes from a verified signature. A
+  failed fetch is shown above the table and the accepted copy is used.
+- **Components.** xray, sing-box, TrustTunnel client, amneziawg-go, awg,
+  AdGuard VPN CLI and FPTN (`fptn-client-cli`, upstream
+  `fptn-project/fptn`). The last two are check-only. TrustTunnel's upstream is
+  `TrustTunnel/TrustTunnelClient`.
+- **amneziawg-go cannot say its version.** Its `--version` prints a constant
+  that upstream never changes (`0.0.20250522` on every tag). A manifest entry
+  may carry `known: {<sha256 of the binary>: <version>}`; an unknown build is
+  shown as unknown, never as current.
+- **Manifest entry.** `{"version", "branch", "known"?, "amd64"?}`; `amd64`
+  (url, sha256, member) is optional until stage 2 uses it.
+  `tools/manifest.py set-component` writes one.
+- **States.** current, update (vetted), unvetted, new-branch, unknown,
+  absent. "current" needs something to compare with; "update" only towards a
+  newer vetted version; a pre-release tag is not a version.
+- **No daily job yet.** The self-update timer runs only when automatic
+  updates are on, so it is not the place. The check runs with "Check for
+  updates" and its result is cached with the rest of the update check.
+- **The xray button** is gone, and so are its endpoint's body and
+  `download_and_install_xray`; `POST /api/updates/xray-core` answers 410.
 
 ## Stage 2: manual update with rollback
 

@@ -1,3 +1,34 @@
+shunt (2.34.0~beta11) unstable; urgency=low
+
+  * Component version check (component-updates stage 1, step 7b of the
+    egress-drivers plan). The update card lists xray, sing-box, the
+    TrustTunnel client, amneziawg-go, awg, AdGuard VPN CLI and FPTN with the
+    installed version, the version vetted in the signed component manifest,
+    and the newest upstream release or tag. States: current, vetted update,
+    newer upstream not vetted, new branch needing Shunt, unknown, absent.
+    Versions are compared as numbers, and a failure is confined to its row.
+  * amneziawg-go always reports 0.0.20250522, so it is recognised by the
+    sha256 of its binary from the manifest.
+  * The xray "Update" button and its endpoint are removed: it installed
+    an unverified download over a dpkg-owned file and never checked the
+    result. Stage 2 brings updates with verification and rollback.
+  * Manifest no. 2 vets the versions now in the packages.
+  * Resolvers set for direct names (dns.upstream_ru) are reached directly,
+    like the provider's from the DHCP lease: iptables.sh gives each one an
+    ip rule, and saving DNS settings adds a missing one at once. On
+    2026-12-08 the provider's resolvers stopped answering and every direct
+    name failed for the house; Yandex DNS added as a fallback in settings
+    would otherwise have been asked through the tunnel.
+  * health_monitor no longer deletes those rules: it kept only the lease's
+    resolvers and removed Yandex's rule within minutes. An address with a
+    port (77.88.8.8#5353) gets its rule too.
+  * needrestart no longer restarts the egress units (the drivers, their
+    client, bridge and adapter, and AdGuard VPN). On 2026-12-09 an
+    unattended library update had it restart the AmneziaWG driver that
+    carried the house, and the tunnel was down for 61 s.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 22:00:00 +0300
+
 shunt (2.34.0~beta10) unstable; urgency=low
 
   * Signed driver delivery (step 7 of the egress-drivers plan, first half).

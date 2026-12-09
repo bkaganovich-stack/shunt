@@ -580,6 +580,12 @@ on top of the same manifest.
   switch, and `source: user` uploads, stay for later; the order rule
   "signed before unsigned" waits for them.
 
+### Step 7b (component check)
+
+Component-updates stage 1 on the same manifest: see "Corrections from stage
+1" in `docs/plans/2026-12-07-component-updates.md`. Manifest no. 2 vets the
+component versions now in the packages.
+
 ## Tests
 
 - Manifest validation: every field, unknown fields refused, placeholders

@@ -4487,7 +4487,7 @@ async function checkUpdates() {
 
 async function loadCachedUpdates() {
   const r = await apiJ('GET', '/api/updates/cached');
-  if (r && (r.xray || r.gateway)) renderUpdatesContent(r);
+  if (r && (r.xray || r.gateway || r.components)) renderUpdatesContent(r);
   const st = await apiJ('GET', '/api/updates/gateway/status');
   const cb = document.getElementById('auto-update-cb');
   if (cb && st) cb.checked = !!st.auto;
@@ -4507,9 +4507,6 @@ function renderUpdatesContent(r) {
       : checkOk
         ? `<span class="badge badge-green">✓ Актуально</span>`
         : `<span class="badge badge-gray">? Не проверено</span>`;
-    const updateBtn = avail && title === 'xray-core'
-      ? `<button class="btn btn-primary btn-sm" onclick="doUpdateXray('${escHtml(info.latest||'')}')">Обновить до v${escHtml(info.latest||'')}</button>`
-      : '';
     // The gateway is not updated from here: apt would replace the process
     // serving this page. Show the commands rather than a badge with no exit.
     let howTo = '';
@@ -4541,12 +4538,43 @@ function renderUpdatesContent(r) {
       <div class="vpn-server-meta">Текущая: v${escHtml(info.current||'?')}
         ${avail ? ` · Доступна: v${escHtml(info.latest||'?')}` : ''}</div>
       ${notes}
-      <div class="vpn-actions" style="margin-top:8px">${updateBtn}</div>
       ${howTo}
       ${info.error ? `<div style="color:var(--red);font-size:11px;margin-top:4px">⚠ ${escHtml(info.error)}</div>` : ''}
     </div>`;
   }
-  el.innerHTML = compCard('gateway', r.gateway) + compCard('xray-core', r.xray);
+  el.innerHTML = compCard('gateway', r.gateway) + compTable(r.components);
+}
+
+// Component versions (component-updates stage 1): checking only. The vetted
+// column comes from the signed manifest; nothing is installed from here yet.
+const COMP_STATE = {
+  current: ['badge-green', 'Актуально'],
+  update: ['badge-yellow', 'Есть проверенное обновление'],
+  unvetted: ['badge-gray', 'Новее у разработчиков, ещё не проверено'],
+  'new-branch': ['badge-gray', 'Новая ветка: нужна новая версия Shunt'],
+  unknown: ['badge-gray', 'Не удалось определить'],
+  absent: ['badge-gray', 'Не установлен'],
+};
+
+function compTable(c) {
+  if (!c) return '';
+  const rows = (c.components || []).map(x => {
+    const [cls, txt] = COMP_STATE[x.state] || ['badge-gray', x.state];
+    const label = x.check_only && x.state === 'unvetted' ? 'Есть новая версия, ставится вручную' : txt;
+    const up = x.upstream ? (x.notes ? `<a href="${escHtml(x.notes)}" target="_blank" rel="noopener noreferrer">${escHtml(x.upstream)}</a>` : escHtml(x.upstream)) : '—';
+    return `<tr><td>${escHtml(x.label)}</td><td class="mono">${escHtml(x.installed || '—')}</td>
+      <td class="mono">${escHtml(x.vetted || '—')}</td><td class="mono">${up}</td>
+      <td><span class="badge ${cls}">${escHtml(t(label))}</span>${x.error ? `<div class="text-muted" style="font-size:11px">${escHtml(x.error)}</div>` : ''}</td></tr>`;
+  }).join('');
+  const head = c.manifest_error
+    ? `<div style="color:var(--red);font-size:11px;margin-bottom:6px">⚠ ${escHtml(t('Список проверенных версий'))}: ${escHtml(c.manifest_error)}</div>` : '';
+  return `<div class="vpn-server-card" style="margin-bottom:10px">
+    <div class="vpn-server-header"><div class="vpn-server-name">${escHtml(t('Компоненты'))}</div></div>
+    ${head}
+    <div class="ui-table-scroll"><table class="data-table"><thead><tr><th>${escHtml(t('Компонент'))}</th><th>${escHtml(t('Установлен'))}</th>
+      <th>${escHtml(t('Проверен'))}</th><th>${escHtml(t('У разработчиков'))}</th><th>${escHtml(t('Состояние'))}</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="text-muted" style="font-size:12px;margin-top:6px">${escHtml(t('Версия попадает в столбец «Проверен» после того, как её проверил сопровождающий Shunt. Установка из интерфейса появится в следующей версии; до тех пор компоненты обновляются, как раньше.'))}</p>
+  </div>`;
 }
 
 async function setAutoUpdate(on) {
@@ -4609,16 +4637,6 @@ function copyUpdateCmd(btn) {
   navigator.clipboard.writeText(pre.textContent).then(
     () => toast('Команды скопированы'),
     () => toast('Не удалось скопировать', false));
-}
-
-async function doUpdateXray(tag) {
-  if (!confirm(t(`Обновить xray-core до v${tag}?\n\nПеред обновлением будет создан снапшот. При ошибке можно откатиться через раздел «Настройки».`))) return;
-  const r = await apiJ('POST', '/api/updates/xray-core');
-  if (r?.ok) {
-    toast(`xray-core обновлён: ${r.message}`); loadUpdateHistory(); checkUpdates();
-  } else {
-    toast(`Ошибка обновления: ${r?.error || '?'}`, false);
-  }
 }
 
 async function loadUpdateHistory() {

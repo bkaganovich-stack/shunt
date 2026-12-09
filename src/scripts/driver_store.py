@@ -128,8 +128,31 @@ def check_shape(m) -> list[str]:
         errs.append("serial: a positive integer")
     if not isinstance(m.get("issued"), str):
         errs.append("issued: a time")
-    if not isinstance(m.get("components", {}), dict):
+    comps = m.get("components", {})
+    if not isinstance(comps, dict):
         errs.append("components: an object")
+        comps = {}
+    for name, c in comps.items():
+        w = "components.%s" % name
+        if not isinstance(c, dict):
+            errs.append("%s: an object" % w)
+            continue
+        unknown = set(c) - {"version", "branch", "known", "amd64"}
+        if unknown:
+            errs.append("%s: unknown %s" % (w, ", ".join(sorted(unknown))))
+        for k in ("version", "branch"):
+            if not isinstance(c.get(k), str) or not VER_RE.match(c[k]):
+                errs.append("%s.%s: a version" % (w, k))
+        known = c.get("known", {})
+        if not isinstance(known, dict) or not all(
+                isinstance(h, str) and SHA_RE.match(h) and isinstance(v, str) and VER_RE.match(v)
+                for h, v in known.items()):
+            errs.append("%s.known: sha256 of a binary -> its version" % w)
+        a = c.get("amd64")
+        if a is not None and (not isinstance(a, dict) or set(a) - {"url", "sha256", "member"}
+                              or not str(a.get("url", "")).startswith("https://")
+                              or not SHA_RE.match(str(a.get("sha256", "")))):
+            errs.append("%s.amd64: {url (https), sha256, member?}" % w)
     drv = m.get("drivers", {})
     if not isinstance(drv, dict):
         return errs + ["drivers: an object"]
