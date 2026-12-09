@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.35.0~beta1"
+VERSION = "2.35.0~beta2"
 
 # ── Bootstrap db + features (import before app creation) ─────────────────────
 import db as _db
@@ -3526,16 +3526,36 @@ async def set_auto_fallback(req: AutoFallbackReq, u: str = Depends(auth_dep)):
 
 
 # ── Egresses: order and the own cascade ───────────────────────────────────────
-async def _quick_alive(host: str, port: int, timeout: int = 3) -> bool:
+# Two targets, asked at once: an egress is alive if either answers. Cloudflare
+# meets traffic from its own WARP at cp.cloudflare.com with a 403 bot
+# challenge, so WARP looked dead on the page while it carried Google
+# (2026-12-09); Google's check is the one the watchdog's keepalive uses.
+QUICK_TARGETS = ("http://cp.cloudflare.com/generate_204", "https://www.google.com/generate_204")
+
+
+async def _quick_204(sock: str, url: str, timeout: int) -> bool:
     try:
         p = await asyncio.create_subprocess_exec(
             "curl", "-s", "-o", "/dev/null", "-m", str(timeout), "-w", "%{http_code}",
-            "--socks5", "%s:%s" % (host, port), "http://cp.cloudflare.com/generate_204",
+            "--socks5-hostname", sock, url,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await p.communicate()
         return out.decode().strip() == "204"
     except Exception:
         return False
+
+
+async def _quick_alive(host: str, port: int, timeout: int = 3) -> bool:
+    sock = "%s:%s" % (host, port)
+    tasks = [asyncio.ensure_future(_quick_204(sock, u, timeout)) for u in QUICK_TARGETS]
+    try:
+        for t in asyncio.as_completed(tasks):
+            if await t:
+                return True
+        return False
+    finally:
+        for t in tasks:
+            t.cancel()
 
 
 def _probe_timeout(settings: dict, ident: str) -> int:
