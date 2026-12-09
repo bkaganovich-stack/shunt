@@ -129,6 +129,10 @@ Field by field:
   a request", e.g. AmneziaWG's handshake age: a command printing seconds since
   the tunnel last heard its server. The health monitor's `check_awg` becomes
   the generic consumer of this.
+- **`health.keepalive`** — seconds (60-3600) between requests the watchdog
+  sends through the egress while it is switched on, for a client that sends
+  nothing while idle. TrustTunnel's asks for 240 (2.34.0~beta12). A port has
+  none: it rides its host's connection.
 - **`component`** — how stage 1 asks the installed version and where the
   vetted and upstream versions come from (`github` release + asset pattern,
   `apt` package, or `user` — the user uploads the binary and there is nothing
@@ -295,7 +299,7 @@ A driver's client runs third-party code, and its adapter runs code too. So:
   manifest lists driver archives with their sha256, and the gateway installs
   only what it names. This is how a new client ships without a Shunt release.
 - **A user's own driver**, unsigned, can be installed only with an explicit
-  "недоверенный драйвер" switch, is marked so everywhere it appears, and is
+  "untrusted driver" switch, is marked so everywhere it appears, and is
   never placed first in the order automatically.
 - **Binaries the user must bring** (commercial clients whose licence forbids
   redistribution) use `source: user`: the user uploads the file, its sha256 is
@@ -348,6 +352,244 @@ it was: the egress in use is migrated in a window where a reserve carries the
 house (the fallback loop does this already if the migrated egress is stopped
 first).
 
+Each step ships first as a beta: work merges into the `beta` branch, which is
+published as a GitHub prerelease `v2.34.0-beta.N` with the Debian version
+`2.34.0~betaN` (`~` sorts below `2.34.0`, so the release replaces it; a
+prerelease is never "latest", so self-update and the update check do not offer
+it). `tools/channel.sh beta <deb>` keeps the installed release package and a
+config snapshot on the gateway, probes every egress, installs the beta and
+probes again, going back by itself if an egress that answered stops answering;
+`tools/channel.sh release` goes back by hand. When a beta has proven itself,
+`beta` merges into `main` and is released.
+
+### Decisions made while building step 1
+
+- The units are `shunt-driver@`, `-adapter@`, `-client@`, `-bridge@`, not
+  `shunt-egress@`: that template still runs AmneziaWG and TrustTunnel through
+  `egress-netns.sh` until they migrate.
+- Slots are recorded in `/opt/shunt/config/egress-slots.json` under a lock,
+  not in `settings.json`: the web process rewrites that file whole and the
+  runner would race it.
+- A fourth placeholder, `{driver}`, the driver's own directory (a shipped
+  client config, the adapter).
+- `internal: true` keeps a driver out of the egress list and the order: the
+  shipped `selftest` driver, whose "client" is xray going straight out,
+  exists only to exercise the runner on a real gateway.
+- Inputs of type `file`, and any `secret` input, are files in
+  `/opt/shunt/config/egress/<id>/<key>`; the others are in
+  `settings.egresses.<id>.params`, falling back to the manifest's `default`.
+- The adapter's `KEY=value` stdout is written by systemd to
+  `/run/shunt-egress/<id>/facts` (`StandardOutput=truncate:`); its stdin is
+  the plain inputs as JSON.
+- Port drivers are validated and their `peers` opened in the host's
+  fail-closed rules. Step 2 added their inbound on the host's bridge for a
+  port with a `via` (TrustTunnel's WARP port, `warptt`); WARP's balancer
+  with fallback on AmneziaWG is step 3.
+
+### Corrections from step 2 (TrustTunnel)
+
+- `inputs[].file`: the stored file's name when it is not the key
+  (`endpoint.toml`, as the interface has always written it). On a plain
+  input it names a file an older Shunt kept the value in (TrustTunnel's
+  `upstream`), read after the settings and before the default.
+- `adapter.when`: `before` the client (default) or `after` it is ready.
+  Step 1 tied the order to `in_namespace`, but TrustTunnel's adapter needs
+  the namespace's network (to resolve the endpoint over DoH: the namespace
+  has no resolver, and plain port 53 is caught by the house's interception)
+  and must still run before the client.
+- `port.via`: where a port leads (`{"socks": "10.99.0.2:40001"}`); on a
+  `socks` host the bridge dials it through the client.
+- Migration of an egress is in `postinst` (`MIGRATED`): the old
+  `shunt-egress@` unit is disabled and stopped, the driver unit takes over
+  its enabled and running state; `shunt-driver@` has `Conflicts=` with the
+  old instance so the two never build the same namespace at once.
+
+### Corrections from step 3 (AmneziaWG and WARP)
+
+- `client.env`: amneziawg-go forks into the background unless
+  `WG_PROCESS_FOREGROUND=1`; systemd must see the process it started.
+- `runtime_dirs`: amneziawg-go puts its control socket in
+  `/run/amneziawg`, and `awg` (in the adapter, and in the health monitor's
+  handshake check) looks for it there. The client and adapter units both get
+  `RuntimeDirectory=`, so the directory is theirs, not root's; setup removes
+  a real directory left by the old root-run unit, which would otherwise
+  shadow it.
+- AmneziaWG's adapter runs `after` the client: the interface must exist
+  before `awg setconf`. It gets only `CAP_NET_ADMIN`, the keys come as a
+  credential and the file handed to `awg` is deleted at once.
+- Input type `json`: the I1 signature packet is an object
+  (`{"enabled", "value"}`), passed through as the interface stores it.
+- `port.fallback`: WARP on AmneziaWG falls back to TrustTunnel's WARP port.
+  The bridge gives the `via` outbound an observatory and a balancer whose
+  `fallbackTag` is the other driver's port, as egress-netns.sh's
+  `relay-awg`/`relay-tt` pair did; fail-closed lets exactly that one
+  host:port through.
+
+### Corrections from step 4 (FPTN)
+
+- `client.root`: `fptn-client-cli` refuses to run unless its uid is 0 ("You
+  must be root to run this program"). A root client keeps the template's
+  sandbox and gets only the capabilities it lists, so it has no
+  `CAP_DAC_OVERRIDE` and can read only what root owns. The runner hides what
+  root owns that is secret (`ROOT_HIDDEN`): `/run/private` (the other drivers'
+  runtime directories), the shadow files, ssh keys, sudoers and the vendors'
+  token files. Its own credentials stay readable, because systemd (259) shows
+  a unit only its own directory under `/run/credentials`. Checked on the
+  gateway: uid 0, `CapEff` `CAP_NET_ADMIN` only, `/etc/shadow` and
+  `/run/private` denied.
+- `log_dirs`: the client writes `/var/log/fptn` and fails to start ("Logger
+  initialization failed") without it. The directory becomes `LogsDirectory=`.
+- `dns.client` stays `none`. Every server in an FPTN token is an IPv4
+  address, so the client needs no resolver, and the old DoH proxy on the
+  veth (`fptn-ns-dns`, `doh_proxy_ns.py`) is gone. The client's attempts to
+  rewrite `/etc/resolv.conf` fail on the read-only system and change
+  nothing. The host's file was checked unchanged.
+- `component` is used for the first time. If the program its `version`
+  names is missing (the FPTN package is only a Suggests), setup stops before
+  it builds a veth. The old unit's `ConditionPathExists` did the same: a
+  start that fails after a veth exists makes the AdGuard client reconnect.
+- The client takes the token only on its command line. A wrapper in the
+  driver (`client`) reads it from the credentials and finds the veth and
+  gateway from the namespace's default route. A driver may ship `client` as
+  well as `adapter`, and both are installed executable.
+- The token and the server name stay where the servers page writes them
+  (`/etc/fptn-client/token`, `config/fptn-server`). postinst links them into
+  `config/egress/fptn/` (`token`, `server`).
+- Migration: dpkg removes `fptn-egress.sh` before postinst runs, so the old
+  unit stops with no teardown. postinst clears what that script left behind
+  and the driver's own setup does not: `fptn-ns-dns`, the port-53 RETURN
+  rules and `veth-fptn`. It does so only when `veth-fptn` exists, because the
+  driver's namespace is also called `fptn`.
+- `egress-netns.sh`, `fptn-egress.sh` and `shunt-egress@.service` are frozen
+  in `tests/legacy/`. The runner is still held to them there.
+- Observed while testing: with the client's default bypass method
+  (`sni-spoofing-yandex-26-4`), no FPTN server returned a ServerHello, under
+  both the old script and the driver. With `obfuscation` the driver connected
+  in 6 s and exited in France. `bypass` is an input, `obfuscation` by
+  default.
+
+### Corrections from step 6 (OpenVPN)
+
+- Added as `drivers/openvpn` (manifest, adapter, README) and tests, with no
+  change to the runner, the units or the web interface. The only other edits
+  are tests that listed the shipped egresses: OpenVPN joins the end of the
+  default order, switched off.
+- The client is the distribution's `/usr/sbin/openvpn`, not `{bin}`. Shunt
+  does not install the package, and until it is installed the driver does
+  not start.
+- The command line, which comes after `--config` and so wins over the file,
+  fixes `--dev ovpn0 --dev-type tun --route-noexec --script-security 1`. It
+  also passes `--disable-dco`, because the sandbox has
+  `ProtectKernelModules=` and DCO would need the kernel's ovpn module. The
+  device is `ovpn0`, not the sketch's `tun0`, so it is never confused with
+  sing-box's `tun0` on the host.
+- The adapter runs before the client, in the namespace, without
+  capabilities. It pins every `remote` (in `<connection>` blocks too) to its
+  IPv4 address over DoH and turns IPv6 transports into IPv4. It drops what
+  the runner or the sandbox owns, refuses what cannot work (TAP, certificates
+  in separate files, `config` includes, a required login that is missing),
+  and keeps inline blocks byte for byte. OpenVPN sets the pushed address
+  itself, so the adapter gives no `ADDRESS`, only `ENDPOINTS` and the
+  optional `MTU`.
+- The login, like the password, is a stored input, so both are under
+  **Access** and neither is in `settings.json`. The sketch had the login as
+  plain text. They reach the client as a file in its run directory, mode
+  0600, owned by the driver's user.
+
+### Corrections from step 5 (catalog and forms)
+
+- AdGuard is the one built-in egress. Every other entry is read from the
+  installed manifests (`egresses.fixed()`; `CATALOG` is kept as a name for
+  the same mapping). Internal drivers (`selftest`, `warptt`) are skipped and
+  so is a manifest the runner rejects. The read is cached on the
+  modification times of the drivers directory and the slot file.
+- The web process reads a slot without allocating or locking. The runner
+  replaces the slot file whole, so a read sees one version or the other. A
+  driver that has never run has no address (port 0, which nothing answers).
+  Switching it on allocates the slot before the unit starts, so xray and the
+  watchdog know where it will listen.
+- `configured()` is the same test the runner makes: every required file or
+  secret input is in `config/egress/<id>/`. A port is configured when its
+  host is. For FPTN this means a token now, where before it was always
+  "configured" and failed at start.
+- Which inputs the page edits as parameters: plain inputs **without** a
+  `file`. An input with a `file` is where an older Shunt kept it and keeps
+  being written there (FPTN's server on its own page, TrustTunnel's
+  protocol). For a driver other than the cascade, `/params` merges the keys
+  it is sent and `null` restores the default. The cascade keeps its own
+  validation and its replace-all semantics.
+- Stored inputs go through `POST /api/egresses/<id>/input/<key>`: one line
+  for a secret, text for a file, 64 KiB at most, the previous value kept as
+  `.prev`, the unit restarted if the driver is on. A stored input that is a
+  link (FPTN's token → `/etc/fptn-client/token`) keeps the link, and the file
+  it names is replaced. AmneziaWG's and TrustTunnel's files get the same
+  checks as on `/config`.
+- The page keeps the forms made for AdGuard, AmneziaWG, TrustTunnel, FPTN and
+  WARP (`DRV_TAILORED` lists the inputs each covers) and draws the rest from
+  the manifest. Today that is only FPTN's bypass method. The diagnostics
+  counter takes a driver's veth from the catalog (`iface`).
+
+### Corrections from step 7a (signed delivery)
+
+Step 7 ships in two betas: 7a (this) delivers drivers from the signed
+manifest; 7b adds the component version check of component-updates stage 1
+on top of the same manifest.
+
+- **The manifest.** `components/manifest.json` with `manifest.json.sig` beside
+  it, read from `raw.githubusercontent.com/<repo>/main/` by a release and from
+  `.../beta/` by a beta, so a manifest is tried on betas before it reaches
+  main. Besides `serial`,
+  `issued` and `components` (empty until 7b), it has `drivers`:
+  `{"<id>": {"version", "url", "sha256", "size", "requires"?, "label"?,
+  "summary"?}}`. `url` is https; the archive goes on a release of this
+  repository.
+- **The key.** A dedicated ed25519 key, `~/.ssh/shunt_manifest_ed25519`,
+  passphrase-protected and used through ssh-agent; it is not the key that
+  reaches the gateway over ssh. Its public half is `packaging/allowed_signers`
+  (principal and namespace `shunt-manifest`), installed as
+  `/usr/share/shunt/allowed_signers`. `build.sh` refuses to build without it.
+- **What the gateway checks** (`src/scripts/driver_store.py`): the signature
+  over the exact bytes, before parsing; the structure; a serial not lower
+  than the accepted one, and the same serial only with the same bytes. The
+  accepted manifest and signature are kept in `/opt/shunt/config/` and
+  re-verified whenever they are read. The highest serial and its digest are
+  written first, to `manifest-serial.json`, so a write of the pair cut short
+  cannot reopen the door to an older manifest. Every change (accepting,
+  installing, removing) holds `driver-store.lock`.
+- **What it installs.** Only an id the accepted manifest names, only if the
+  download's sha256 is the manifest's and `requires` is met. The archive is
+  `<id>/` with flat regular files: links, devices, subdirectories and odd
+  names are refused, modes come from the build rule (`adapter` and `client`
+  755, the rest 644), never from the archive. The unpacked driver must pass
+  `egress_run.load` before it replaces anything; the swap is two renames, so
+  a failure leaves the installed driver as it was.
+- **Whose drivers it touches.** Only its own, recorded in
+  `/opt/shunt/config/drivers-signed.json`. A driver dpkg owns (checked with
+  `dpkg-query -S`) or one placed by hand is neither replaced nor removed.
+  If a later Shunt ships the same id, dpkg takes it over and the store
+  treats it as the package's.
+- **Activation.** A new driver arrives off, at the end of the order, as in
+  step 5. An update of a running driver restarts it (`try-restart`), and
+  for a `port` driver its carrier, which builds the port's inbound at start; removal
+  requires the egress to be off. Settings and stored inputs survive removal.
+- **Interface.** "Additional drivers" on the VPN servers page:
+  "Check" fetches, each row offers install, update or removal. The
+  catalog is cached ten minutes. A driver's card says it came signed.
+- **Maintainer side** (`tools/manifest.py`): `pack` (reproducible archive,
+  checked by the runner), `set-driver` and `drop-driver` (bump the serial
+  and drop the stale signature), `sign` (through ssh-agent), `verify` (as a
+  gateway does). A test checks that the repository's manifest verifies
+  against the shipped key.
+- **Not in 7a.** Unsigned user drivers behind the "untrusted driver"
+  switch, and `source: user` uploads, stay for later; the order rule
+  "signed before unsigned" waits for them.
+
+### Step 7b (component check)
+
+Component-updates stage 1 on the same manifest: see "Corrections from stage
+1" in `docs/plans/2026-12-07-component-updates.md`. Manifest no. 2 vets the
+component versions now in the packages.
+
 ## Tests
 
 - Manifest validation: every field, unknown fields refused, placeholders
@@ -385,7 +627,7 @@ first).
    interface too (one list), or stay a separate section?
 3. Where community drivers would come from, if ever: only via the signed
    manifest (maintainer-vetted), or also a user-supplied URL with the
-   "недоверенный" switch?
+   "untrusted" switch?
 4. Astrill: does its Linux client run headless?
 
 ## Effort

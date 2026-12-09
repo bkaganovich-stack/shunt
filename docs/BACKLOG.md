@@ -23,7 +23,7 @@ from that.
 
 ## 1. Live view of the network path — shipped in 2.4.0
 
-Built as the "Сетевой тракт" page. What it turned out to need that this list did
+Built as the "Network path" page. What it turned out to need that this list did
 not anticipate: **the interception layer, first**. TPROXY decides before the
 routing decision, so an `ip route get` answer alone describes a packet that was
 already taken somewhere else -- which is precisely how three wrong conclusions
@@ -463,7 +463,7 @@ to the original, including the ones that assume there is only one of it.
 - **Multi-subscription egress registry.** Parked: blocked on subscriptions
   worth trusting rather than on anything technical.
 - **The interface audit is done, and it found the headline indicator.** The
-  dashboard said "Подключено" whenever the service was running and a key was
+  dashboard said "Connected" whenever the service was running and a key was
   configured — a statement about a configuration file, not about the network.
   It stayed green for a day in September while nothing resolved and nothing
   left the house. A dashboard that cannot go red is decoration. It now reports

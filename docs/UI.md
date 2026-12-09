@@ -1,33 +1,33 @@
 # Shunt UI
 
-Реализация утверждённого макета без сборки: существующий `index.html`, `ui.css`, `ui-model.js` и `ui.js`. Никаких npm, бандлеров, CDN, веб-шрифтов или новых runtime-зависимостей. Python API и упаковка не изменены: существующий механизм копирует всю директорию static.
+The approved mockup, implemented without a build step: the existing `index.html`, `ui.css`, `ui-model.js` and `ui.js`. No npm, bundlers, CDN, web fonts or new runtime dependencies. The Python API and the packaging are unchanged: the existing mechanism copies the whole static directory.
 
-## Навигация
+## Navigation
 
-| Раздел | Вкладки |
+| Section | Tabs |
 | --- | --- |
-| Обзор | Карта разделения соединений, текущий профиль, выход и найденные назначения |
-| Маршрутизация | Списки (гео-базы, подписки), ручные правила, найдено проверкой |
-| Выходы | Активный выход, VPN серверы, Proxy |
-| Домашняя сеть | Устройства и группы, DNS и защита, входящий доступ, подключение роутера |
-| Диагностика | Сетевой тракт, аналитика, логи |
-| Система | Ресурсы, обновления, автоматизация (планировщик, уведомления), настройки и терминал |
+| Overview | Map of how connections are split, current profile, egress and discovered destinations |
+| Routing | Lists (geo databases, subscriptions), manual rules, found by probing |
+| Egress | Active egress, VPN servers, Proxy |
+| Home network | Devices and groups, DNS and protection, inbound access, router connection |
+| Diagnostics | Network path, analytics, logs |
+| System | Resources, updates, automation (scheduler, notifications), settings and terminal |
 
-Старые прямые ссылки сохранены. Канонические ссылки имеют вид `#routing/rules`. Работают Back/Forward; старый `#profile` открывает диалог профиля. На телефоне нижняя навигация и меню «Ещё» открывают все шесть разделов.
+Old direct links still work. Canonical links look like `#routing/rules`. Back/Forward work; the old `#profile` opens the profile dialog. On a phone, the bottom navigation and the "More" menu open all six sections.
 
-Существующие формы и обработчики переиспользованы. Ручные правила собраны в таблицу с поиском, фильтрами и явным сохранением. Несохранённые правила и выбранный профиль сохраняются при переходах между разделами; обновление статуса не сбрасывает выбор профиля. Браузер предупреждает при закрытии вкладки с черновиком.
+The existing forms and handlers are reused. Manual rules are gathered into a table with search, filters and an explicit save. Unsaved rules and the selected profile survive moving between sections; a status refresh does not reset the profile selection. The browser warns when a tab with a draft is closed.
 
-## Данные
+## Data
 
-- Графика показывает доли **соединений**, не объём переданных байтов; данные из `/api/analytics/summary?hours=24`. Заблокированные и прочие соединения указываются отдельно, знаменатель не подменяется суммой direct + vpn.
-- Состояние, применённый профиль, LAN и активный выход берутся из `/api/status`. Активный FPTN имеет приоритет над настройкой AdGuard при отображении выхода.
-- WAN берётся из `wan.ip` ответа `/api/network/wan-status`. API не возвращает префикс подсети, поэтому интерфейс не приписывает `/19`.
-- Гео-базы показывают размер файлов и дату из `/api/geo-info`. Число доменов и адресов не подставляется из статического брифа.
-- Счётчики обнаружения показывают все записи и направленные в туннель. Отсутствие маршрута не объявляется ожиданием второго подтверждения.
-- Uptime не выводится: в используемом API его нет. В боковой панели показан адрес шлюза.
-- Новое обновление обзора выполняется раз в 30 секунд только на открытом обзоре в видимой вкладке. При выходе остановлены таймеры и потоки; отложенные повторные подключения также отменяются.
+- The chart shows shares of **connections**, not bytes transferred; the data comes from `/api/analytics/summary?hours=24`. Blocked and other connections are shown separately, and the denominator is not replaced by the sum direct + vpn.
+- State, the applied profile, LAN and the active egress come from `/api/status`. An active FPTN takes precedence over the AdGuard setting when the egress is shown.
+- WAN comes from `wan.ip` in the `/api/network/wan-status` response. The API does not return the subnet prefix, so the interface does not add `/19`.
+- Geo databases show the file size and date from `/api/geo-info`. The numbers of domains and addresses are not filled in from the static brief.
+- Discovery counters show all records and those sent to the tunnel. A missing route is not announced as waiting for a second confirmation.
+- Uptime is not shown: the API in use does not have it. The side panel shows the gateway address.
+- The overview refreshes every 30 seconds, and only while the overview is open in a visible tab. On logout, timers and streams stop; pending reconnects are cancelled too.
 
-## Проверки
+## Checks
 
 ```sh
 python3 -m pytest tests/ -q
@@ -35,33 +35,33 @@ node --test tests/ui-model.test.cjs
 python3 tests/ui_fixture.py --port 8766
 ```
 
-Node нужен только для запуска пяти тестов модели; интерфейс запускается без него. Локальный стенд использует только стандартную библиотеку Python, слушает исключительно `127.0.0.1` и помечает страницу «ТЕСТОВЫЕ ДАННЫЕ». Он не запускает код шлюза и не меняет сетевые настройки. Его упрощённые ответы предназначены для проверки UI, а не для имитации всех сервисов.
+Node is needed only to run the five model tests; the interface runs without it. The local fixture uses only the Python standard library, listens only on `127.0.0.1` and labels the page "TEST DATA". It does not run gateway code and does not change network settings. Its simplified responses are for checking the UI, not for imitating every service.
 
-Проверено 14 сентября 2026:
+Checked on 14 September 2026:
 
-- 478 Python-тестов и 5 JS-тестов проходят. Четыре существовавших предупреждения FastAPI о `on_event` остаются.
-- Синтаксис всех inline-скриптов и новых JS-файлов проверен Node.
-- Все подключаемые runtime-ресурсы локальны и присутствуют; адаптер UI загружается до проверки авторизации.
-- В браузере открыты 22 страницы деталей по прежним hash-ссылкам, отдельно проверен обзор; ошибок JavaScript при этом не зарегистрировано.
-- Сравнение DOM со старой страницей: сохранены все ID элементов управления, кроме трёх удалённых элементов навигации (`nav-showall`, `nav-showall-label`, `nav-terminal`). Повторяющихся ID нет.
-- Визуально проверены обзор в светлой и тёмной теме на 1440×900 и 390×844, маршрутизация на десктопе, правила и меню на телефоне. Проверены русский и английский языки; новые подписи добавлены в существующий словарь.
-- Через браузер добавлено и сохранено тестовое правило; сохранение подтверждено чтением состояния fixture API. Проверено сохранение черновика при переходе на обзор и обратно.
-- Проверены выбор профиля, его сохранность после фонового обновления статуса и применение через существующий POST.
-- Проверены диалог профиля, тест маршрута, Back/Forward, выход, прекращение API-запросов после выхода и повторный вход.
-- Проверены HTTP 503 для статуса и недоступная статистика: предупреждение, отсутствие зелёного статуса, прочерки вместо счётчиков.
+- 478 Python tests and 5 JS tests pass. The four existing FastAPI warnings about `on_event` remain.
+- The syntax of every inline script and of the new JS files was checked with Node.
+- Every runtime resource loaded is local and present; the UI adapter loads before the authorization check.
+- 22 detail pages were opened in a browser through the old hash links, and the overview separately; no JavaScript errors were recorded.
+- DOM compared with the old page: every control ID is kept except three removed navigation elements (`nav-showall`, `nav-showall-label`, `nav-terminal`). There are no duplicate IDs.
+- Checked visually: the overview in the light and dark themes at 1440×900 and 390×844, routing on desktop, rules and the menu on a phone. Russian and English were both checked; new labels were added to the existing dictionary.
+- A test rule was added and saved through the browser; the save was confirmed by reading the fixture API's state. A draft surviving a trip to the overview and back was checked.
+- Checked: choosing a profile, the choice surviving a background status refresh, and applying it through the existing POST.
+- Checked: the profile dialog, the route test, Back/Forward, logout, API requests stopping after logout, and logging in again.
+- Checked: HTTP 503 for status and unavailable statistics: a warning, no green status, dashes instead of counters.
 
-## Граница проверки
+## Limits of the check
 
-Интерфейс включён в пакет Shunt 2.20.0. На домашний шлюз в рамках этого выпуска он не устанавливался. Реальная смена туннеля, DNS, сетевых правил, обновление сервисов и терминальная WebSocket-сессия требуют проверки на самом шлюзе. Их существующие обработчики сохранены; успешная работа локального стенда не доказывает поведение сетевых сервисов.
+The interface ships in the Shunt 2.20.0 package. It was not installed on the home gateway as part of this release. A real change of tunnel, DNS or network rules, service updates and the terminal WebSocket session need checking on the gateway itself. Their existing handlers are kept; the local fixture working does not prove how the network services behave.
 
-## Проверка пакета
+## Package check
 
-После тестов выполнена сборка `packaging/build.sh` и проверка:
+After the tests, the package was built with `packaging/build.sh` and checked:
 
 ```sh
 python3 tests/verify_package.py dist/shunt_2.20.0_all.deb
 ```
 
-Проверяются версия, архитектура `all`, совпадение Python-кода и static с исходниками, все MD5-суммы, покрытие файлов суммами либо conffiles, владелец root, права исполняемых файлов, синтаксис установочных скриптов и Python, отсутствие кешей. Рядом с пакетом создаются SHA256SUMS и package-checks.json. Проверка не устанавливает пакет и не запускает сетевые службы.
+It checks the version, the `all` architecture, that the Python code and static files match the sources, every MD5 sum, that every file is covered by a sum or listed in conffiles, root ownership, executable permissions, the syntax of the install scripts and of the Python, and that no caches are included. SHA256SUMS and package-checks.json are written next to the package. The check does not install the package or start network services.
 
-На macOS упаковщику нужны Homebrew dpkg и GNU coreutils/findutils/grep/tar с их `gnubin` в PATH. На Debian используется штатный dpkg-dev. Это упаковка готовых статических файлов, а не сборка фронтенда.
+On macOS the packager needs Homebrew dpkg and GNU coreutils/findutils/grep/tar with their `gnubin` in PATH. On Debian the stock dpkg-dev is used. This packages ready-made static files; it is not a frontend build.

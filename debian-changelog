@@ -1,10 +1,250 @@
+shunt (2.34.0) stable; urgency=medium
+
+  * Egress drivers. Every egress client (TrustTunnel, AmneziaWG, WARP, FPTN)
+    now starts from a driver manifest through one runner, egress_run.py,
+    instead of its own script. The client and its SOCKS bridge run as
+    sandboxed units: a dynamic user, only the privileges the manifest names,
+    no access to /opt/shunt/config, secrets as systemd credentials. Addresses
+    and ports stay the same; on upgrade the old units hand over to the
+    drivers. egress-netns.sh, fptn-egress.sh, doh_proxy_ns.py and
+    shunt-egress@.service are removed.
+  * A new kind of egress no longer needs a Shunt release: OpenVPN is added
+    as drivers/openvpn alone. The egress list and the setup forms are built
+    from the installed drivers.
+  * Signed driver delivery: components/manifest.json, signed with the
+    maintainer's key and checked against /usr/share/shunt/allowed_signers,
+    lists driver archives with checksums and never goes back to a lower
+    serial.
+  * Component versions on the update card: installed, vetted in the
+    manifest, and newest upstream, for xray, sing-box, the TrustTunnel
+    client, amneziawg-go, awg, AdGuard VPN CLI and FPTN. The xray "Update"
+    button, which installed an unverified download, is removed.
+  * Fixes: resolvers set for direct names get a direct route (on 8 December
+    the fallback resolver was asked through the tunnel); nightly needrestart
+    no longer restarts the egress units (on 9 December it cut the house off
+    for 61 s); TrustTunnel keepalive every 4 minutes, so an idle connection
+    is no longer forgotten by the provider's CGNAT.
+  * TrustTunnel client 1.3.0 is supported (its wizard is built in); 1.1.x
+    with a separate setup_wizard keeps working.
+  * tools/channel.sh moves a gateway between the release and a beta and
+    rolls back by itself if an egress stops answering.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 09 Dec 2026 15:46:16 +0300
+
+shunt (2.34.0~beta12) unstable; urgency=low
+
+  * TrustTunnel keepalive. The TrustTunnel client sends nothing while idle,
+    and an idle connection to Riga was forgotten on the way (most likely by
+    the provider's CGNAT) after 15-25 minutes: the first request after that
+    hung until a health check timed out, and the client reconnected, every
+    10-30 minutes of idle. A driver can now ask for a keepalive
+    (health.keepalive in driver.json, 60-3600 s), and the watchdog sends one
+    request through such an egress at that interval while it is switched
+    on. TrustTunnel asks for 240 s. On 2026-12-09 a request every four
+    minutes kept the connection up for two hours without one reconnect.
+  * TrustTunnel client 1.3.0. Its setup wizard is part of the client now
+    (trusttunnel_client --setup-wizard); the adapter uses a separate
+    setup_wizard only when one is installed, so it works with both.
+    build-egress.sh requires setup_wizard only for clients before 1.3.0, and
+    a shunt-egress-bin with 1.3.0 Breaks shunt << 2.34.0~beta12, whose
+    adapter needs the separate wizard. Manifest no. 3 vets 1.3.0.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 09 Dec 2026 14:00:00 +0300
+
+shunt (2.34.0~beta11) unstable; urgency=low
+
+  * Component version check (component-updates stage 1, step 7b of the
+    egress-drivers plan). The update card lists xray, sing-box, the
+    TrustTunnel client, amneziawg-go, awg, AdGuard VPN CLI and FPTN with the
+    installed version, the version vetted in the signed component manifest,
+    and the newest upstream release or tag. States: current, vetted update,
+    newer upstream not vetted, new branch needing Shunt, unknown, absent.
+    Versions are compared as numbers, and a failure is confined to its row.
+  * amneziawg-go always reports 0.0.20250522, so it is recognised by the
+    sha256 of its binary from the manifest.
+  * The xray "Update" button and its endpoint are removed: it installed
+    an unverified download over a dpkg-owned file and never checked the
+    result. Stage 2 brings updates with verification and rollback.
+  * Manifest no. 2 vets the versions now in the packages.
+  * Resolvers set for direct names (dns.upstream_ru) are reached directly,
+    like the provider's from the DHCP lease: iptables.sh gives each one an
+    ip rule, and saving DNS settings adds a missing one at once. On
+    2026-12-08 the provider's resolvers stopped answering and every direct
+    name failed for the house; Yandex DNS added as a fallback in settings
+    would otherwise have been asked through the tunnel.
+  * health_monitor no longer deletes those rules: it kept only the lease's
+    resolvers and removed Yandex's rule within minutes. An address with a
+    port (77.88.8.8#5353) gets its rule too.
+  * needrestart no longer restarts the egress units (the drivers, their
+    client, bridge and adapter, and AdGuard VPN). On 2026-12-09 an
+    unattended library update had it restart the AmneziaWG driver that
+    carried the house, and the tunnel was down for 61 s.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 22:00:00 +0300
+
+shunt (2.34.0~beta10) unstable; urgency=low
+
+  * Signed driver delivery (step 7 of the egress-drivers plan, first half).
+    components/manifest.json in the repository is signed with the
+    maintainer's key and names driver archives with their sha256. The
+    gateway checks it with ssh-keygen -Y verify against
+    /usr/share/shunt/allowed_signers and refuses a lower serial than the
+    last it accepted. It installs a driver only if that manifest names it
+    and the download matches. The archive must be flat regular files under
+    <id>/ and pass the runner's checks before it replaces anything. Drivers
+    shipped in the package, or placed by hand, are never touched.
+  * VPN servers page: "Additional drivers" lists what the manifest
+    offers, with install, update and remove. A new driver arrives switched
+    off; an update restarts it only if it was running.
+  * driver_store.py on the gateway (fetch, list, install, remove) and
+    tools/manifest.py for the maintainer (pack, set-driver, sign, verify).
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 21:30:00 +0300
+
+shunt (2.34.0~beta9) unstable; urgency=low
+
+  * OpenVPN as a driver (step 6 of the egress-drivers plan): drivers/openvpn
+    and nothing else. Any provider's .ovpn is pinned to IPv4 addresses over
+    DoH. Scripts, plugins, routes and the device are taken out of the
+    provider's hands. TAP and certificates kept in separate files are
+    refused in words. The client runs as its own dynamic user with
+    CAP_NET_ADMIN only. It needs the openvpn package, which Shunt does not
+    install. It appears on the VPN servers page switched off, at the end of
+    the order.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 19:20:00 +0300
+
+shunt (2.34.0~beta8) unstable; urgency=low
+
+  * The egress catalog is read from the installed drivers (step 5 of the
+    egress-drivers plan). Only AdGuard is still built in. A driver installed
+    later joins the end of the order, switched off. It gets its address when
+    it is first switched on, and it can be switched on once the files it
+    requires are in place.
+  * VPN servers page: a driver's card is drawn from its manifest's inputs.
+    Files and secrets are saved root-only and never shown again, and the
+    previous value is kept. Plain inputs are parameters. The existing
+    egresses keep their own forms. FPTN gains its bypass method there.
+  * FPTN counts as configured only once it has a token.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 18:35:00 +0300
+
+shunt (2.34.0~beta7) unstable; urgency=low
+
+  * FPTN runs as a driver (step 4 of the egress-drivers plan):
+    shunt-driver@fptn instead of shunt-fptn-egress, at the same address and
+    port (192.168.244.2:1082) with the same bridge and fail-closed rules.
+    Its client refuses to run as anything but root, so it runs as uid 0 with
+    only CAP_NET_ADMIN, a read-only system and root's secrets hidden. It
+    gets the token as a credential and needs no resolver: the namespace DNS
+    proxy (fptn-ns-dns) is gone. Its enablement still follows the setting.
+  * FPTN's bypass method is an input and defaults to obfuscation. The
+    client's own default got no ServerHello from any server on 2026-12-08.
+  * egress-netns.sh, fptn-egress.sh, doh_proxy_ns.py and
+    shunt-egress@.service are removed. The tests keep frozen copies to hold
+    the runner to them.
+  * Contract: a client may run as root ("root"), may have log directories
+    ("log_dirs"), and a driver whose component is not installed does not
+    build its namespace.
+  * tools/channel.sh, going back to a release, puts FPTN back under
+    shunt-fptn-egress.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 18:08:26 +0300
+
+shunt (2.34.0~beta6) unstable; urgency=low
+
+  * AmneziaWG runs as a driver (step 3 of the egress-drivers plan):
+    shunt-driver@amnezia instead of shunt-egress@amnezia, same address and
+    port (192.168.244.6:1083), same bridge (the tests hold it against
+    egress-netns.sh's). amneziawg-go runs sandboxed in the namespace with
+    only CAP_NET_ADMIN and /dev/net/tun; the adapter hands it the keys with
+    awg setconf after the interface is up and deletes the file. The
+    install moves the old unit's state over, as for TrustTunnel.
+  * WARP is the "warp" port driver on AmneziaWG's bridge, at the same
+    192.168.244.6:1086, falling back to TrustTunnel's WARP port when the
+    relay is unreachable through AmneziaWG.
+  * Contract: a client may set environment variables ("env"); a driver may
+    ask for runtime directories its client and adapter share
+    ("runtime_dirs"); an input may be JSON; a port with a via may name a
+    fallback port on another driver.
+  * The health monitor restarts shunt-driver@amnezia.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 17:22:16 +0300
+
+shunt (2.34.0~beta5) unstable; urgency=low
+
+  * Upgrades keep drivers running: prerm stops them only when the package
+    goes or is replaced by a version from before drivers; postinst
+    restarts the running ones and starts enabled ones that are down (the
+    prerm of beta1-beta4 stopped them on every upgrade). Driver enablement
+    is never forced by postinst; it is the egress page's.
+  * TrustTunnel's protocol falls back to the old config/egress/trusttunnel/
+    upstream file when the settings have none, as egress-netns.sh did.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 17:11:22 +0300
+
+shunt (2.34.0~beta4) unstable; urgency=low
+
+  * TrustTunnel runs as a driver (step 2 of the egress-drivers plan):
+    shunt-driver@trusttunnel instead of shunt-egress@trusttunnel, same
+    address and port (192.168.244.10:1084), same bridge (the tests hold it
+    against egress-netns.sh's), now with the client sandboxed and the
+    endpoint export handed to it as a credential. The install moves the
+    old unit's state over: enabled stays enabled, running is started.
+  * Its WARP port (AmneziaWG's second road to the relay) is the "warptt"
+    port driver on TrustTunnel's bridge, at the same 192.168.244.10:1086.
+  * Contract: an input may name its stored file ("endpoint.toml"); an
+    adapter says whether it runs before the client or after it is ready
+    ("when"), apart from whether it is in the namespace; a port says where
+    it leads ("via"). TrustTunnel's adapter resolves the endpoint over DoH,
+    the namespace having no resolver.
+  * tools/channel.sh, going back to a release, puts the egresses a beta ran
+    as drivers back under their old units.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 17:06:52 +0300
+
+shunt (2.34.0~beta3) unstable; urgency=low
+
+  * The selftest driver resolves over DoH. beta2's plain DNS to 1.1.1.1
+    was refused: the house's DNS interception redirects every port-53
+    packet reaching the gateway, the namespaces' included, to its resolver
+    on :5335, which does not listen on the veth addresses.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 16:44:05 +0300
+
+shunt (2.34.0~beta2) unstable; urgency=low
+
+  * The selftest driver resolves names itself. On the gateway its client
+    used the host's resolv.conf (127.0.0.1), which inside the namespace is
+    the namespace's own loopback: SOCKS by IP worked, by name did not.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 16:38:13 +0300
+
+shunt (2.34.0~beta1) unstable; urgency=low
+
+  * Beta. The egress driver runner, step 1 of the egress-drivers plan
+    (docs/plans/2026-12-08-egress-drivers.md). egress_run.py starts any
+    egress from a driver manifest: namespace, veth, NAT and the fail-closed
+    rules of egress-netns.sh, written once (the tests hold the two command
+    for command), plus the client and the bridge as sandboxed units
+    (shunt-driver@, -adapter@, -client@, -bridge@): dynamic user, no access
+    to /opt/shunt/config, only the capabilities the manifest names, the
+    driver's own inputs as systemd credentials.
+  * No egress moves to it yet: AmneziaWG, TrustTunnel and FPTN run exactly
+    as before. The one driver shipped is "selftest", started only by hand,
+    to prove the runner on a real gateway.
+  * The egress network widens from 192.168.244.0/28 to /24 (64 slots); the
+    existing egresses keep their addresses and ports.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Tue, 08 Dec 2026 16:32:33 +0300
+
 shunt (2.33.6) stable; urgency=medium
 
   * The health monitor checks the egress that actually carries the house.
     The diagnosis ladder probed AdGuard on 127.0.0.1:1081 whatever was
     active; on 2026-12-07 AmneziaWG carried the house, the cascade's
-    Riga -> US hop stalled for three minutes, and the overview said "всё в
-    порядке" throughout. The last rung now names the active egress, and a
+    Riga -> US hop stalled for three minutes, and the overview said "all is
+    well" throughout. The last rung now names the active egress, and a
     cascade that is dead beyond a live AmneziaWG handshake is reported as
     the cascade server's fault, not the gateway's. The start and end of a
     break, with its length, go to health.log.
@@ -55,7 +295,7 @@ shunt (2.33.2) stable; urgency=medium
 
   * Remote access can dial the server at a different address per road:
     remote_access.hosts, e.g. {"amnezia": "10.8.0.1"}, set from the
-    collapsed "Другой адрес сервера для отдельных путей" block on the card.
+    collapsed "Another server address for particular paths" block on the card.
     With the cascade's Riga entry as the server, its public address is the
     amnezia and trusttunnel tunnels' own endpoint, which the fail-closed
     rule rejects inside those namespaces, so remote access could only come
@@ -88,7 +328,7 @@ shunt (2.33.1) stable; urgency=medium
 shunt (2.33.0) stable; urgency=medium
 
   * Remote access to the gateway's own sshd, off unless switched on under
-    Система -> Настройки. On 2026-11-27 the owner was away, the house lost
+    System -> Settings. On 2026-11-27 the owner was away, the house lost
     direct access, and nothing could reach the gateway: the WAN is behind
     CGNAT and the one address the cascade sees lives in AmneziaWG's
     fail-closed namespace, which serves nothing. Now the gateway can keep
@@ -97,7 +337,7 @@ shunt (2.33.0) stable; urgency=medium
     "ssh -J <server> -p 2222 127.0.0.1". The ssh tries each enabled egress
     in the house's order through its SOCKS port, then the house's own path.
     The namespaces and the firewall are not touched.
-  * The status line says "Работает" only after an end-to-end check: the
+  * The status line says "Working" only after an end-to-end check: the
     gateway's own sshd banner read back through the server's end of the
     forward. Failures name their cause (server key mismatch, key refused,
     port taken, server unreachable on every road).
@@ -140,12 +380,12 @@ shunt (2.32.12) stable; urgency=medium
     logged as "attempt 3 of 3". None helped; it came back on its own.
   * A failed check no longer reads as a passed one. The internet, DNS and
     tunnel rungs carried their success text either way, so the outage was
-    summarised as "Туннель несёт трафик — туннель отвечает" in the log and
-    on the overview. They now say "TCP наружу не проходит", "резолвер не
-    отвечает" and "туннель не отвечает".
+    summarised as "The tunnel carries traffic — the tunnel answers" in the
+    log and on the overview. They now say "TCP does not get out", "the
+    resolver does not answer" and "the tunnel does not answer".
   * When AdGuard is not the egress carrying the house, its outage is
     reported as a reserve that does not answer, naming the egress the house
-    is on, instead of "Туннель не поднимается".
+    is on, instead of "The tunnel does not come up".
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 18 Nov 2026 15:00:00 +0300
 
@@ -153,11 +393,11 @@ shunt (2.32.11) stable; urgency=medium
 
   * No more "DHCP lease band changed: unknown -> short" after networkd
     restarts. With no lease file the lease band reads as the word
-    "неизвестно", which the October guard against blank readings took for
+    "unknown", which the October guard against blank readings took for
     a value; it was also kept as the last known value. On 2026-11-13 an
     unattended libc upgrade restarted networkd and the notice appeared
-    while the provider's lease (10 minutes) had not changed. "неизвестно"
-    and "нет адреса" now count as no reading, both for announcing a change
+    while the provider's lease (10 minutes) had not changed. "unknown"
+    and "no address" now count as no reading, both for announcing a change
     and for remembering the last value.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Fri, 13 Nov 2026 12:00:00 +0300
@@ -245,20 +485,20 @@ shunt (2.32.7) stable; urgency=medium
 
 shunt (2.32.6) stable; urgency=medium
 
-  * "Обнаружены замечания к работе сети" no longer lights up for nothing.
+  * "Network issues detected" no longer lights up for nothing.
     In the seconds before a DHCP lease arrives -- every boot, every restart
     of networkd -- the provider's server, gateway and prefix read as
-    nothing, and the next reading was announced as a change: "DHCP-сервер
-    изменился: — → 100.116.0.1", nine times in a week, the server never
+    nothing, and the next reading was announced as a change: "DHCP server
+    changed: — → 100.116.0.1", nine times in a week, the server never
     having moved. A value now changes only when it was known before and is
     known now; the monitor keeps the last known value across a blank, so a
     real change made across one is still reported.
   * A blank fingerprint is no longer remembered as a new provider. Nine
     such blanks had pushed the real provider out of the ten-entry history,
     so after the power cut of 2026-10-22 the same provider was announced as
-    "Похоже, сменился провайдер". Blanks already stored are dropped.
-  * The concerns and their "Принято" button moved to Диагностика → Сетевой
-    тракт, where the overview's notice points. They had stayed on the
+    "The provider appears to have changed". Blanks already stored are dropped.
+  * The concerns and their "Acknowledged" button moved to Diagnostics ->
+    Network path, where the overview's notice points. They had stayed on the
     profile page through the redesign, and the link led to a page that did
     not show them.
 
@@ -305,10 +545,10 @@ shunt (2.32.4) stable; urgency=medium
 
 shunt (2.32.3) stable; urgency=medium
 
-  * The quick check behind "работает" / "не отвечает" on the egress pages
+  * The quick check behind "working" / "not answering" on the egress pages
     allows 6 s instead of 3 for an egress that rides another one. WARP goes
     through AmneziaWG and two SOCKS hops and answers in 1.4-2.4 s, sometimes
-    more; its card read "не отвечает" while it carried Google for the house.
+    more; its card read "not answering" while it carried Google for the house.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 21 Oct 2026 01:21:01 +0300
 
@@ -351,7 +591,7 @@ shunt (2.32.0) stable; urgency=medium
   * The service checks (Claude, ChatGPT, OpenAI API, Gemini) go through the
     egress a profile rule pins each site to, not always the house's, and a
     refusal names that egress.
-  * "Трафик выхода" on the diagnostics page counts the egress carrying the
+  * "Egress traffic" on the diagnostics page counts the egress carrying the
     house: AdGuard's SOCKS port as before, the veth of AmneziaWG, WARP,
     TrustTunnel or FPTN otherwise. It said "not a byte" for as long as the
     house rode the cascade.
@@ -388,15 +628,15 @@ shunt (2.30.0) stable; urgency=medium
     only when no egress was switched on, with its own "active" server, its
     own switch and its own failover loop that judged a server by a TCP
     connect to its port. Each key is now an egress like AdGuard or the
-    cascade: a card on "VPN серверы" (check through the key, server, replace
-    or restore the key, name, delete) and a row on "Активный выход" with its
+    cascade: a card on "VPN servers" (check through the key, server, replace
+    or restore the key, name, delete) and a row on "Active egress" with its
     place in the order and its switch. Rules can be pinned to a key.
   * xray is a key's client, so each key gets a SOCKS port on loopback
     (11001 and up) that leads to that key alone. Probes, the watchdog and
     pinned rules reach a key the way they reach every other egress, and a
     reserve key can be measured before it is relied on. Probes through these
     ports stay out of the connection log.
-  * "Добавить подключение" on "VPN серверы": the type follows the pasted
+  * "Add connection" on "VPN servers": the type follows the pasted
     key, a Shadowsocks client file becomes an ss:// key. A new key is added
     switched on, last in the order. The key never goes back to the page.
   * Deleting a key moves the profile rules pinned to it to the tunnel and
@@ -412,14 +652,14 @@ shunt (2.30.0) stable; urgency=medium
 
 shunt (2.29.0) stable; urgency=medium
 
-  * The egress pages are split by question. "VPN серверы" holds the
+  * The egress pages are split by question. "VPN servers" holds the
     connections themselves -- AdGuard VPN, AmneziaWG, TrustTunnel and FPTN as
     cards of one anatomy: a check through the egress (exit address, network,
     response, speed, AmneziaWG's last handshake), access (account, token or
     configuration, with "restore previous"), and the settings of that kind:
     AdGuard's location, protocol and post-quantum handshake; the FPTN server;
-    AmneziaWG's MTU and I1; TrustTunnel's protocol and anti-DPI. "Активный
-    выход" holds only the order, a switch for every egress and the failover
+    AmneziaWG's MTU and I1; TrustTunnel's protocol and anti-DPI. "Active
+    egress" holds only the order, a switch for every egress and the failover
     switch, with the number of profile rules pinned to each egress.
   * Hand-set parameters (MTU, I1, protocol, anti-DPI) live apart from the
     configuration the cascade server issues and are laid over it at every
@@ -459,14 +699,14 @@ shunt (2.28.0) stable; urgency=medium
 
 shunt (2.27.0) stable; urgency=medium
 
-  * A card on the egress page, "Выходы и порядок резервирования": every
+  * A card on the egress page, "Egresses and failover order": every
     egress in the order the fallback walks, with what it is (primary,
     reserve, off, no configuration), whether it answers, and whether the
     house's traffic is going through it right now. Arrows and "make
     primary" reorder the ladder; a live egress moved to the top takes the
     house at once. The cascade egresses get their switch here; AdGuard and
     FPTN keep theirs in the blocks below.
-  * "Проверить" measures one egress through its own port, so a reserve can
+  * "Check" measures one egress through its own port, so a reserve can
     be measured while another carries the house: the address the world
     sees, whose network and country it is, time to first byte, a 5 MB
     download, and for AmneziaWG how long ago the last handshake was.
@@ -475,7 +715,7 @@ shunt (2.27.0) stable; urgency=medium
     would refuse never replaces a working one -- written root-only with the
     previous one kept beside it, and the egress reconnects. The content
     never comes back to the page: it holds a private key or a password.
-  * "Активный выход сейчас" names whichever egress carries the house, not
+  * "Current egress" names whichever egress carries the house, not
     only AdGuard.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Mon, 12 Oct 2026 18:30:00 +0300

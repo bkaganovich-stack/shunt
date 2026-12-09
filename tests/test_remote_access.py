@@ -424,12 +424,27 @@ class TestPackaging:
         # changed and restarted the unit, cutting the session apt ran in.
         conf = (ROOT / "packaging/needrestart/shunt.conf").read_text()
         assert "$nrconf{override_rc}{qr(^shunt-remote-access\\.service$)} = 0;" in conf
+
+    def test_needrestart_leaves_the_egresses_alone(self):
+        # 2026-12-09 06:11: an unattended libexpat update had needrestart
+        # restart shunt-driver@amnezia, which carried the house: 61 s down.
+        import re
+        conf = (ROOT / "packaging/needrestart/shunt.conf").read_text()
+        pats = [re.compile(p) for p in re.findall(r"override_rc\}\{qr\((.+?)\)\} = 0;", conf)]
+        def kept(unit):
+            return any(p.search(unit) for p in pats)
+        for unit in ("shunt-driver@amnezia.service", "shunt-driver-client@trusttunnel.service",
+                     "shunt-driver-bridge@fptn.service", "shunt-driver-adapter@openvpn.service",
+                     "adguardvpn.service", "shunt-remote-access.service"):
+            assert kept(unit), unit
+        for unit in ("shunt-health.service", "shunt-web.service", "shunt-driver.service"):
+            assert not kept(unit), unit
         build = (ROOT / "packaging/build.sh").read_text()
         assert "packaging/needrestart/shunt.conf" in build
         assert "/etc/needrestart/conf.d/shunt.conf" in build.split("CONFFILES=", 1)[1].split('"', 2)[1]
 
     def test_fail_closed_plumbing_untouched(self):
-        for f in ("src/scripts/egress-netns.sh", "src/scripts/iptables.sh"):
+        for f in ("src/scripts/egress_run.py", "src/scripts/iptables.sh"):
             text = (ROOT / f).read_text()
             assert "shunt-ra" not in text and "remote_access" not in text
 

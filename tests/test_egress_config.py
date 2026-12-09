@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The scripts the driver runner replaced, frozen (tests/legacy/README.md).
+LEGACY = ROOT / "tests" / "legacy"
 sys.path.insert(0, str(ROOT / "src" / "scripts"))
 import egress_config as ec  # noqa: E402
 
@@ -146,29 +148,29 @@ class TestTrustTunnel:
 class TestPlumbing:
     def test_tproxy_exclusion_covers_every_egress_subnet(self):
         text = (ROOT / "src/scripts/iptables.sh").read_text()
-        assert "-s 192.168.244.0/28 -j RETURN" in text
-        script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+        assert "-s 192.168.244.0/24 -j RETURN" in text
+        script = (LEGACY / "egress-netns.sh").read_text()
         import ipaddress
-        excluded = ipaddress.ip_network("192.168.244.0/28")
+        excluded = ipaddress.ip_network("192.168.244.0/24")
         for sub in re.findall(r"SUB=(192\.168\.244\.\d+/30)", script):
             assert ipaddress.ip_network(sub).subnet_of(excluded), sub
-        fptn = re.search(r"SUB=(\S+)", (ROOT / "src/scripts/fptn-egress.sh").read_text()).group(1)
+        fptn = re.search(r"SUB=(\S+)", (LEGACY / "fptn-egress.sh").read_text()).group(1)
         subs = re.findall(r"SUB=(192\.168\.244\.\d+/30)", script) + [fptn]
         assert len(set(subs)) == len(subs), "egress subnets overlap"
 
     def test_unit_does_not_loop_without_clients_or_config(self):
-        unit = (ROOT / "systemd/shunt-egress@.service").read_text()
+        unit = (LEGACY / "shunt-egress@.service").read_text()
         assert "ConditionPathIsDirectory=/opt/shunt/egress/bin" in unit
         assert "ConditionDirectoryNotEmpty=/opt/shunt/config/egress/%i" in unit
         assert "RestartMaxDelaySec=600" in unit
 
     def test_private_key_does_not_outlive_setconf(self):
-        script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+        script = (LEGACY / "egress-netns.sh").read_text()
         setconf = script.index('awg" setconf awg0')
         assert script.index('rm -f "$RUN/setconf.conf"') > setconf
 
     def test_bridge_cannot_leave_through_the_veth(self):
-        script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+        script = (LEGACY / "egress-netns.sh").read_text()
         assert "--uid-owner $BRIDGE_UID" in script and "REJECT" in script
         assert "setpriv --reuid=$BRIDGE_UID" in script
 
@@ -176,7 +178,7 @@ class TestPlumbing:
         # The AWG server's own address is routed out of the veth (the tunnel
         # cannot carry itself), so the REJECT above caught every house
         # connection to it: ssh to the cascade server died with 2.33.1.
-        script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+        script = (LEGACY / "egress-netns.sh").read_text()
         run = script[script.index("run_amnezia() {"):]
         run = run[:run.index("\n}\n")]
         rule = ('ip netns exec "$NS" iptables -I OUTPUT 1 -o "$VETH_NS" -d "$ENDPOINT_IP"'
@@ -197,7 +199,7 @@ class TestTrustTunnelLoopback:
 
     def test_every_egress_is_a_plain_socks_address(self):
         # Probes, xray and the watchdog all speak to "the tunnel" with no auth.
-        script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+        script = (LEGACY / "egress-netns.sh").read_text()
         assert script.count('"auth": "noauth"') == 4        # AmneziaWG, TrustTunnel, a WARP port on each
         assert "127.0.0.1:1085" in script
 
@@ -231,7 +233,7 @@ class TestUserParams:
 
 def test_warp_is_handed_names_not_addresses():
     # WARP's IPv4 exit is Iran to Google; given a name it leaves over IPv6 (USA).
-    script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+    script = (LEGACY / "egress-netns.sh").read_text()
     inbound = script[script.index('"tag": "warp-in"'):script.index('"outbounds"', script.index('"tag": "warp-in"'))]
     assert '"destOverride": ["http", "tls"]' in inbound and '"routeOnly": false' in inbound
 
@@ -251,7 +253,7 @@ def _bridges(script: str) -> dict:
 
 class TestBootAndWarpFallback:
     """2026-10-22: a power cut, an un-NATed AWG flow for 9 hours, WARP with it."""
-    script = (ROOT / "src/scripts/egress-netns.sh").read_text()
+    script = (LEGACY / "egress-netns.sh").read_text()
 
     def test_setup_waits_for_the_wan_before_anything_leaves(self):
         setup = self.script[self.script.index("setup() {"):]
@@ -260,7 +262,7 @@ class TestBootAndWarpFallback:
     def test_waits_end_before_systemd_gives_up_on_the_start(self):
         wan = int(re.search(r"for _ in \$\(seq (\d+)\); do\n\s+WAN=", self.script).group(1))
         clock = int(re.search(r"for _ in \$\(seq (\d+)\); do\n\s+\[ \"\$\(timedatectl", self.script).group(1))
-        unit = (ROOT / "systemd/shunt-egress@.service").read_text()
+        unit = (LEGACY / "shunt-egress@.service").read_text()
         limit = int(re.search(r"^TimeoutStartSec=(\d+)$", unit, re.M).group(1))
         assert wan + clock + 20 <= limit
 
@@ -290,7 +292,7 @@ class TestBootAndWarpFallback:
 
     def test_the_other_bridges_stay_routed_through_the_veth(self):
         assert 'route add "$EGRESS_NET" via "$HOSTIP"' in self.script
-        assert "EGRESS_NET=192.168.244.0/28" in self.script
+        assert "EGRESS_NET=192.168.244.0/24" in self.script
 
     def test_bridge_configs_are_valid_json(self):
         b = _bridges(self.script)
@@ -324,10 +326,10 @@ class TestQuietAndCrashFree:
     """2026-11-09: the bridges logged every connection; a DNS blip crashed egress_config."""
 
     def test_bridges_write_no_access_log(self):
-        for name, b in _bridges((ROOT / "src/scripts/egress-netns.sh").read_text()).items():
+        for name, b in _bridges((LEGACY / "egress-netns.sh").read_text()).items():
             assert b["log"] == {"loglevel": "warning", "access": "none"}, name
         assert '"log": {"loglevel": "warning", "access": "none"}' in \
-            (ROOT / "src/scripts/fptn-egress.sh").read_text()
+            (LEGACY / "fptn-egress.sh").read_text()
 
     def test_lookup_failure_is_retried_then_a_value_error(self, monkeypatch):
         calls = []
@@ -424,8 +426,8 @@ def _verdict(rules: list, pkt: dict) -> str:
 
 class TestBridgeCannotReachTheHost:
     """2026-11-27: through AmneziaWG's bridge, Riga read the gateway's sshd banner."""
-    script = (ROOT / "src/scripts/egress-netns.sh").read_text()
-    fptn = (ROOT / "src/scripts/fptn-egress.sh").read_text()
+    script = (LEGACY / "egress-netns.sh").read_text()
+    fptn = (LEGACY / "fptn-egress.sh").read_text()
     NOBODY = 65534
     HOST_SIDE = ["192.168.244.1", "192.168.244.5", "192.168.244.9"]
 
@@ -434,7 +436,7 @@ class TestBridgeCannotReachTheHost:
             env = {"NS": "fptn", "SUB": "192.168.244.0/30", "BRIDGE_UID": "65534"}
             return _output_chain(self.fptn, name, env), "veth-fptn-ns"
         tag = {"amnezia": "am", "trusttunnel": "tt"}[name]
-        env = {"NS": name, "VETH_NS": f"veg-{tag}-ns", "EGRESS_NET": "192.168.244.0/28",
+        env = {"NS": name, "VETH_NS": f"veg-{tag}-ns", "EGRESS_NET": "192.168.244.0/24",
                "BRIDGE_UID": "65534", "TT_NSIP": "192.168.244.10", "WARP_PORT": "1086"}
         return _output_chain(self.script, name, env), env["VETH_NS"]
 

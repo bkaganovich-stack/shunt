@@ -14,12 +14,26 @@ what there is now.
 
 | id | What it is | SOCKS address | Run by | Client comes from |
 |---|---|---|---|---|
-| `amnezia` | AmneziaWG 2.0 to the own cascade (Riga → Miami) | `192.168.244.6:1083` | `shunt-egress@amnezia.service` | `shunt-egress-bin` |
-| `trusttunnel` | TrustTunnel to the same cascade | `192.168.244.10:1084` | `shunt-egress@trusttunnel.service` | `shunt-egress-bin` |
+| `amnezia` | AmneziaWG 2.0 to the own cascade (Riga → Miami) | `192.168.244.6:1083` | `shunt-driver@amnezia.service` | `shunt-egress-bin` |
+| `trusttunnel` | TrustTunnel to the same cascade | `192.168.244.10:1084` | `shunt-driver@trusttunnel.service` | `shunt-egress-bin` |
 | `warp` | Cloudflare WARP on the cascade's Miami server | `192.168.244.6:1086` | rides `amnezia`, no unit of its own | the cascade server |
 | `adguard` | AdGuard VPN CLI | `127.0.0.1:1081` | `adguardvpn.service` | installed by hand |
-| `fptn` | FPTN | `192.168.244.2:1082` | `shunt-fptn-egress.service` | installed by hand |
+| `fptn` | FPTN | `192.168.244.2:1082` | `shunt-driver@fptn.service` | installed by hand |
 | `key-<id>` | a Shadowsocks, VLESS, VMess or Trojan key | `127.0.0.1:11001` and up | xray itself | nothing to install |
+| `openvpn` | any provider's `.ovpn` (`drivers/openvpn`, since 2.34.0~beta9) | its slot, `192.168.244.14:1093` when it is the first new driver | `shunt-driver@openvpn.service` | the `openvpn` package, installed by hand |
+| any other driver | whatever `drivers/<id>/driver.json` says | `192.168.244.<4n+2>:<1090+n>` | `shunt-driver@<id>.service` | its manifest's `component` |
+
+Since 2.34.0~beta8 every egress except AdGuard and the keys comes from the
+installed drivers (`/opt/shunt/drivers/*/driver.json`), not from a list in
+the code. A driver installed later joins the end of the order, switched off.
+It gets its address slot (`config/egress-slots.json`) when it is first
+switched on, and its card on **VPN servers** is drawn from its `inputs`: files
+and secrets under **Access** (written root-only to `config/egress/<id>/`,
+never sent back to the page), plain inputs under **Settings** (kept in
+`settings.json` under `egresses.<id>.params`). It can be switched on once
+every required file is in place. AmneziaWG, TrustTunnel, FPTN and WARP keep
+the forms made for them. FPTN's bypass method, which none of them covers, is
+drawn from its manifest.
 
 On this gateway, as of 2026-11-18, the order is
 `amnezia → trusttunnel → adguard → warp → fptn`. FPTN is switched off and no
@@ -39,14 +53,14 @@ needs nothing but an account.
   takes the house back as soon as it answers again.
 - When no egress answers, the house routes direct and gets its profile back
   once one does. Direct is the last rung, not an error state.
-- A profile rule can name an egress: `sony.com → через AmneziaWG`. Such a rule
+- A profile rule can name an egress: `sony.com → through AmneziaWG`. Such a rule
   rides that egress while it answers and falls back to the house's egress
   when it does not.
 
 The order, a switch for every egress and the failover switch are on
-**Выходы → Активный выход**. The egresses themselves are cards on
-**Выходы → VPN серверы**: access (account, token or configuration, with
-"restore previous"), the settings of that kind, and **Проверить**, which
+**Egress → Active egress**. The egresses themselves are cards on
+**Egress → VPN servers**: access (account, token or configuration, with
+"restore previous"), the settings of that kind, and **Check**, which
 measures one egress through its own port, so a reserve can be measured while
 another carries the house. The last tunnel cannot be switched off.
 
@@ -82,7 +96,7 @@ Miami. Neither server is configured by Shunt. Shunt only runs the clients and
 takes the configurations the cascade server issues.
 
 **Configurations.** They are uploaded on the egress's card on
-**Выходы → VPN серверы**, pasted or from a file, and checked first: a config the client would refuse never
+**Egress → VPN servers**, pasted or from a file, and checked first: a config the client would refuse never
 replaces a working one. They are stored root-only in
 `/opt/shunt/config/egress/<name>/`, with the previous one kept beside it
 (`awg.conf.prev`), and the content never comes back to the page, because it
@@ -92,7 +106,7 @@ I1, TrustTunnel's protocol and anti-DPI) live in `settings.json` and are
 applied over the file each time the egress starts, so a re-issued
 configuration does not drop them.
 
-**Startup.** `egress-netns.sh` waits up to 75 seconds for a default route and
+**Startup.** The driver runner (`egress_run.py`, which replaced `egress-netns.sh`) waits up to 75 seconds for a default route and
 refuses to start without one. On 2026-10-22, after a power cut, AmneziaWG came
 up before the provider's DHCP answered, its first packets left un-NATed, and
 conntrack kept that flow alive for nine hours. It then waits up to 60 seconds
@@ -113,6 +127,18 @@ AmneziaWG has had no handshake for three minutes while the house reaches the
 internet, it drops AmneziaWG's flows, and if three more minutes change
 nothing, it restarts the egress, at most once per fifteen minutes.
 
+**Keepalive.** The TrustTunnel client sends nothing while idle: it has no
+keepalive for HTTP/2 or TCP, and its health check runs only when traffic
+flows. An idle connection to Riga is forgotten on the way, most likely by the
+provider's CGNAT, after 15 to 25 minutes, although the gateway and Riga would
+both keep it for days. The first request after that hung until a health check
+timed out, and the client reconnected, every 10 to 30 minutes of idle. HTTP/2
+and HTTP/3 behaved the same. So the driver asks for a keepalive
+(`health.keepalive: 240` in `driver.json`): while the egress is switched on,
+the watchdog sends one request through it every four minutes. On 2026-12-09
+that kept the connection up for two hours without a single reconnect. A failed
+request is logged to `agwatch.log` and not retried before the next interval.
+
 ### shunt-egress-bin
 
 The clients ship as their own package, like xray in `shunt-xray`: they are
@@ -124,25 +150,34 @@ by `packaging/build-egress.sh`. Where each one comes from is in
 - **awg**: built from `amnezia-vpn/amneziawg-tools`, tag v3.1.20260812.
   `awg-quick` is deliberately not used, because it rewrites the host's routes
   and resolver.
-- **trusttunnel_client** and **setup_wizard**: the TrustTunnel client 1.1.12
-  as released by AdGuard, signature verified against key
-  `28645AC9776EC4C00BCE2AFC0FE641E7235E2EC6`.
+- **trusttunnel_client**: the TrustTunnel client 1.3.0 as released by
+  AdGuard, signature verified against key
+  `28645AC9776EC4C00BCE2AFC0FE641E7235E2EC6`. Since 1.3.0 the setup wizard
+  is part of the client (`trusttunnel_client --setup-wizard`); clients
+  before it shipped a separate `setup_wizard`, which `build-egress.sh` then
+  requires and the TrustTunnel adapter uses when it is there.
 
 The package is not on the Releases page. Build it yourself from those
 upstream releases: `./packaging/build-egress.sh <dir>`, where `<dir>` holds the
-four binaries, already verified.
+three binaries (four for a TrustTunnel client before 1.3.0), already
+verified.
 
-Installed on the gateway since 2026-12-07: `shunt-egress-bin 1.1.12+awg3.1.20260812`.
+On an upgrade the package's postinst restarts `shunt-driver@<id>` for each
+running client whose binary changed; until then the client keeps running the
+old, deleted one. A client whose binary is byte for byte the same is left
+alone, so an upgrade that only moves the TrustTunnel client does not cut off
+the AmneziaWG egress that carries the house.
+
+Installed on the gateway since 2026-12-09: `shunt-egress-bin 1.3.0+awg3.1.20260812`.
 The version names the TrustTunnel client and `awg`, not amneziawg-go.
 
     amneziawg-go        sha256 985ef484974e97949c969f0e26858d577485e7dc6e2a139d9a8156dd258cbaaf
     awg                 sha256 d3dff54316939fbeda3b148a859e574572db2753d8841ea8c5ce3ce25243a4d4
-    trusttunnel_client  sha256 34efac45a4e52c2b30f2bec266c2f81068d7160a1fb8b7da350e22013b619122
-    setup_wizard        sha256 ae308445545a8c2bdde79ee7c53c892e148a160094f95f7c8303b6294f67968d
+    trusttunnel_client  sha256 d543f9c826b5a3c445f59092b47bf15124b8113baa341f123eb8cee44d7ae3dc
 
 ## Keys
 
-A Shadowsocks, VLESS, VMess or Trojan key pasted on **Выходы → VPN серверы**
+A Shadowsocks, VLESS, VMess or Trojan key pasted on **Egress → VPN servers**
 becomes an egress like any other, with a place in the order and a switch.
 xray itself is the client, so there is nothing to install: each key gets a
 SOCKS port on loopback, from 11001 up, that leads to that key alone. A new key
@@ -252,8 +287,13 @@ Known on this gateway, none of it Shunt's to fix:
 
 Switched off on this gateway. By October its server no longer answered from
 Russia (see 2.32.7 in `debian-changelog`). It stays documented because the package still runs it when it is
-switched on. When on, it runs inside a network namespace under
-`shunt-fptn-egress.service`. Version on the gateway:
+switched on. When on, it runs as a driver (`drivers/fptn`, since 2.34.0~beta7) inside a
+network namespace under `shunt-driver@fptn.service`. Its client runs as root,
+because it refuses to run as anything else, but with only `CAP_NET_ADMIN`, a
+read-only system and root's secrets hidden (`drivers/fptn/README.md`). On
+2026-12-08 the client's default bypass method got no answer from any server
+and `obfuscation` connected at once, so that is the driver's default. Version
+on the gateway:
 
     fptn-client-cli 0.4.6   sha256 530aeae7702bc7df73fa2e6cd27a5f5113e4976be6ebc36dc22bf6a4c9c7c339
 
@@ -269,8 +309,8 @@ Three things the package does on FPTN's behalf:
   runs the client inside a namespace instead, so the host's resolver is
   untouched and the SOCKS port is reachable at `192.168.244.2:1082` over a
   veth pair.
-- **`shunt-fptn-egress.service` is enabled only when `fptn.enabled` is set in
-  `settings.json`.** Until 2.32.7 every upgrade enabled it again, and for three
+- **`shunt-driver@fptn.service` (until 2.34.0~beta7 `shunt-fptn-egress`) is
+  enabled only when `fptn.enabled` is set in `settings.json`.** Until 2.32.7 every upgrade enabled it again, and for three
   weeks the client retried a dead server every ten minutes while the page
   showed FPTN as off.
 - **`fptn-resolv-heal.service` runs before the network comes up.** When a
@@ -279,6 +319,25 @@ Three things the package does on FPTN's behalf:
   tunnel's. The unit restores it at boot, before anything tries to resolve a
   name. That is the difference between a gateway that comes back and one that
   cannot look up its own upstream.
+
+## Drivers from the signed manifest
+
+A driver that is not in the package can be installed from the signed
+component manifest (`components/manifest.json`, read from GitHub) on the VPN
+servers page, under "Additional drivers", or from a shell:
+
+    sudo /opt/shunt/scripts/driver_store.py fetch
+    sudo /opt/shunt/scripts/driver_store.py list
+    sudo /opt/shunt/scripts/driver_store.py install <id>
+    sudo /opt/shunt/scripts/driver_store.py remove <id>
+
+The manifest must verify against `/usr/share/shunt/allowed_signers`, and its
+serial must not be lower than the last one accepted. A driver is installed
+only if the manifest names it and the archive's sha256 matches. Drivers that
+ship with Shunt are not touched. A new driver arrives switched off.
+Installed drivers live in `/opt/shunt/drivers/<id>/` like the packaged ones
+and are listed in `/opt/shunt/config/drivers-signed.json`. They stay through a
+Shunt upgrade or a move back to the release channel.
 
 ## What does not follow the order
 

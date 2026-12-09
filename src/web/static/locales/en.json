@@ -1215,7 +1215,52 @@
     "через AmneziaWG": "through AmneziaWG",
     "Своих ключей у этого выхода нет: клиент WARP зарегистрирован на сервере в Майами и проверяется там командой": "This egress has no keys of its own: the WARP client is registered on the Miami server and is checked there with",
     "Если выключить AmneziaWG, выключится и он.": "Switching AmneziaWG off switches it off too.",
-    "Выход": "Egress"
+    "Выход": "Egress",
+    "Драйвер · туннель": "Driver · tunnel",
+    "Драйвер · SOCKS": "Driver · SOCKS",
+    "Драйвер · порт другого выхода": "Driver · port of another egress",
+    "Драйвер": "Driver",
+    "задано": "set",
+    "не задано": "not set",
+    "не задано (необязательно)": "not set (optional)",
+    "Хранится на шлюзе, доступно только root; на страницу не возвращается. Прежнее значение сохраняется рядом.": "Kept on the gateway, readable by root only; never sent back to the page. The previous value is kept beside it.",
+    "Своего доступа у этого выхода нет. Если выключить тот, через который он идёт, выключится и он.": "This egress has no access of its own. Switching off the one it goes through switches it off too.",
+    "Ничего не изменилось": "Nothing changed",
+    "Вставьте значение": "Paste the value",
+    "Способ обхода блокировок": "Bypass method",
+    "Токен доступа (fptn:… или fptnb:…)": "Access token (fptn:… or fptnb:…)",
+    "Дополнительные драйверы": "Additional drivers",
+    "Новые виды подключений без обновления Shunt. Список подписан ключом Shunt: шлюз проверяет подпись и контрольную сумму и ставит только то, что в нём названо. Установленный драйвер выключен, пока вы не заполните его карточку и не включите его.": "New kinds of connections without updating Shunt. The list is signed with the Shunt key: the gateway checks the signature and the checksum and installs only what the list names. An installed driver stays off until you fill in its card and turn it on.",
+    "Не установлен": "Not installed",
+    "Установить": "Install",
+    "Есть обновление": "Update available",
+    "Установлен": "Installed",
+    "Входит в Shunt": "Ships with Shunt",
+    "Установлен вручную": "Installed by hand",
+    "Нужна более новая версия Shunt": "Needs a newer Shunt",
+    "Проверяю…": "Checking…",
+    "Список №": "List no. ",
+    "Список пуст: сейчас дополнительных драйверов нет": "The list is empty: no additional drivers right now",
+    "Список ещё не получен": "The list has not been fetched yet",
+    "Скачиваю и проверяю…": "Downloading and checking…",
+    "Драйвер обновлён": "Driver updated",
+    "Драйвер установлен: заполните его карточку и включите": "Driver installed: fill in its card and turn it on",
+    "Удалить драйвер? Его настройки и данные доступа останутся на шлюзе.": "Remove the driver? Its settings and credentials stay on the gateway.",
+    "Драйвер удалён": "Driver removed",
+    "Сначала выключите этот выход": "Turn this egress off first",
+    "Драйвер установлен из подписанного списка, версия": "Driver installed from the signed list, version",
+    "Есть проверенное обновление": "Vetted update available",
+    "Новее у разработчиков, ещё не проверено": "Newer upstream, not vetted yet",
+    "Новая ветка: нужна новая версия Shunt": "New branch: needs a newer Shunt",
+    "Не удалось определить": "Could not determine",
+    "Есть новая версия, ставится вручную": "New version available, installed by hand",
+    "Список проверенных версий": "List of vetted versions",
+    "Компоненты": "Components",
+    "Компонент": "Component",
+    "Проверен": "Vetted",
+    "У разработчиков": "Upstream",
+    "Версия попадает в столбец «Проверен» после того, как её проверил сопровождающий Shunt. Установка из интерфейса появится в следующей версии; до тех пор компоненты обновляются, как раньше.": "A version reaches the Vetted column once the Shunt maintainer has checked it. Installing from the interface comes in the next version; until then components are updated as before.",
+    "Обновление xray отсюда отключено: оно вернётся с проверкой и откатом": "Updating xray from here is disabled: it returns with verification and rollback"
   },
   "patterns": [
     [
@@ -1648,6 +1693,22 @@
     [
       "^Удалить (.+)$",
       "Remove $1"
+    ],
+    [
+      "^По умолчанию: (.+)$",
+      "Default: $1"
+    ],
+    [
+      "^От (.+) до (.+)$",
+      "From $1 to $2"
+    ],
+    [
+      "^через (.+)$",
+      "via $1"
+    ],
+    [
+      "^(.+): это не JSON$",
+      "$1: not JSON"
     ]
   ]
 }

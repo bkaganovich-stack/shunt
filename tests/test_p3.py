@@ -540,9 +540,11 @@ class TestXrayConfigP3:
         # VERSION is the single source for the Debian package version, so what
         # matters is that it stays parseable -- pinning the literal here only
         # meant editing this test on every release.
+        # A beta is the coming release with ~betaN (Debian sorts it below the
+        # release, so the release replaces it).
+        import re
         import main as m2
-        parts = m2.VERSION.split(".")
-        assert len(parts) == 3 and all(x.isdigit() for x in parts), m2.VERSION
+        assert re.fullmatch(r"\d+\.\d+\.\d+(~beta\d+)?", m2.VERSION), m2.VERSION
 
 
 class TestDiscoveredCount:

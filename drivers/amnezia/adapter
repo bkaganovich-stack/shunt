@@ -1,0 +1,63 @@
+#!/usr/bin/python3 -I
+"""
+AmneziaWG's adapter: the client config the cascade server issued, into the
+running interface.
+
+    adapter <bin> <credentials dir> <run dir>   (inputs as JSON on stdin)
+
+Runs after amneziawg-go has made awg0, in the namespace, with CAP_NET_ADMIN
+and nothing else. egress_config.split_awg drops the awg-quick keys that
+`awg setconf` refuses (Address, DNS, MTU), applies the user's MTU and I1, and
+pins the endpoint to its address -- asked over DoH, the namespace having no
+resolver. `awg setconf` hands the result to amneziawg-go over its UAPI socket
+in /run/amneziawg (shared with the client unit); the file with the private
+key is removed at once. The interface facts go to the runner, which sets the
+address, MTU and routes.
+"""
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, "/opt/shunt/scripts")
+import egress_config as ec  # noqa: E402
+
+
+def main(argv):
+    if len(argv) != 4:
+        print(__doc__.strip().splitlines()[3].strip(), file=sys.stderr)
+        return 2
+    bin_dir, cred, run = argv[1:]
+    try:
+        inputs = json.load(sys.stdin) or {}
+    except ValueError:
+        inputs = {}
+    os.umask(0o077)
+    conf = os.path.join(run, "setconf.conf")
+    try:
+        setconf, facts = ec.split_awg(open(os.path.join(cred, "conf")).read(),
+                                      resolve=ec.resolve4_doh, params=inputs)
+        with open(conf, "w") as f:
+            f.write(setconf)
+        r = subprocess.run([os.path.join(bin_dir, "awg"), "setconf", "awg0", conf],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            why = (r.stderr or r.stdout).strip()[-400:] or "exit code %d" % r.returncode
+            print("awg setconf: %s" % why, file=sys.stderr)
+            return 1
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print("amnezia adapter: %s" % e, file=sys.stderr)
+        return 1
+    finally:
+        # The private key need not outlive setconf.
+        if os.path.exists(conf):
+            os.unlink(conf)
+    print("ADDRESS=%s" % facts.get("address", ""))
+    print("MTU=%s" % facts.get("mtu", ""))
+    print("DNS=%s" % facts.get("dns", ""))
+    print("ENDPOINTS=%s" % facts.get("endpoint_ip", ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

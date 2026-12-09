@@ -24,11 +24,12 @@ def step(s, up, fails=0):
 
 class TestOrder:
     def test_default_is_adguard_then_cascade_then_fptn(self):
-        assert eg.order({}) == ["adguard", "amnezia", "trusttunnel", "fptn", "warp"]
+        # ... then drivers beyond the usual five (OpenVPN, step 6), switched off.
+        assert eg.order({}) == ["adguard", "amnezia", "trusttunnel", "fptn", "warp", "openvpn"]
 
     def test_saved_order_is_made_whole(self):
         s = {"egress_order": ["amnezia", "bogus", "amnezia", "fptn"]}
-        assert eg.order(s) == ["amnezia", "fptn", "adguard", "trusttunnel", "warp"]
+        assert eg.order(s) == ["amnezia", "fptn", "adguard", "trusttunnel", "warp", "openvpn"]
 
     def test_unconfigured_cascade_egress_is_never_a_candidate(self):
         s = settings()
@@ -117,3 +118,15 @@ class TestWarp:
     def test_its_address_is_a_port_on_the_amnezia_bridge(self):
         assert eg.socks({}, "warp") == ("192.168.244.6", 1086)
         assert "unit" not in eg.CATALOG["warp"]        # toggling it never stops AmneziaWG
+
+
+def test_keepalive_comes_from_the_driver_manifest(monkeypatch):
+    import egresses
+    monkeypatch.setattr(egresses, "drivers", lambda: {
+        "trusttunnel": {"health": {"extra": None, "keepalive": 240}},
+        "amnezia": {"health": {"extra": ["x"]}},
+        "fptn": {}})
+    assert egresses.keepalive("trusttunnel") == 240
+    assert egresses.keepalive("amnezia") is None
+    assert egresses.keepalive("fptn") is None
+    assert egresses.keepalive("adguard") is None

@@ -1,0 +1,9 @@
+{
+  "id": "warp",
+  "label": "Cloudflare WARP (через каскад)",
+  "kind": "port",
+  "contract": 1,
+  "port": {"host": "amnezia", "port": 1086, "sniff": true,
+           "via": {"socks": "10.99.0.2:40001"},
+           "fallback": {"driver": "trusttunnel", "port": 1086}}
+}

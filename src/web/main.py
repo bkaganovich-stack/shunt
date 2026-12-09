@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.33.6"
+VERSION = "2.34.0"
 
 # ── Bootstrap db + features (import before app creation) ─────────────────────
 import db as _db
@@ -24,6 +24,7 @@ import dnspath as _dns
 import geosite as _geo
 import dnssplit as _dsplit
 import blockprobe as _bp
+import components as _components
 import freezewatch as _fw
 import egresses as _eg
 import dnsnames as _dnames
@@ -1345,6 +1346,7 @@ def apply_dns_config(dns: dict, settings: Optional[dict] = None) -> tuple[bool, 
         else:
             conf = build_dnsmasq_conf(dns)
         DNS_CONF.write_text(conf)
+        _direct_dns_rules(dns)
         r = subprocess.run(["systemctl", "restart", "dnsmasq"],
                            capture_output=True, text=True, timeout=10)
         if r.returncode != 0:
@@ -1352,6 +1354,29 @@ def apply_dns_config(dns: dict, settings: Optional[dict] = None) -> tuple[bool, 
         return True, ""
     except Exception as e:
         return False, str(e)
+
+
+def _direct_dns_rules(dns: dict) -> None:
+    """
+    The resolvers for direct names reached directly, as iptables.sh does at
+    start (direct_dns): a resolver added here would otherwise be asked
+    through the tunnel until the next restart of the datapath.
+    """
+    try:
+        have = subprocess.run(["ip", "rule", "show", "priority", "50"],
+                              capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return
+    for ip in dns.get("upstream_ru", []):
+        ip = str(ip).split("#", 1)[0]          # dnsmasq's address#port
+        try:
+            ipaddress.IPv4Address(ip)
+        except ValueError:
+            continue
+        if re.search(r"\bto %s\b" % re.escape(ip), have):
+            continue
+        subprocess.run(["ip", "rule", "add", "to", ip + "/32", "priority", "50", "lookup", "main"],
+                       capture_output=True, timeout=5)
 
 _dns_sync_lock = threading.Lock()
 
@@ -3131,7 +3156,7 @@ def _fptn_servers() -> tuple[dict, str]:
             "regular": [n for n in names if "premium" not in n.lower()]}, "token"
 # Renamed with everything else on Sep 5; the old name no longer resolves, so the
 # page read "inactive" and a server change never restarted the client.
-FPTN_UNIT = "shunt-fptn-egress"
+FPTN_UNIT = "shunt-driver@fptn"
 FPTN_TOKEN = Path("/etc/fptn-client/token")
 # What the vendor's bot hands out: "fptn:" or "fptnb:" and base64. Anything else
 # pasted here (a chat message, a link) would only make the client fail to log in.
@@ -3532,9 +3557,11 @@ def _unit_state(unit: str) -> str:
 # so the accounting chain counts its SOCKS port; the isolated egresses each
 # have a veth to their namespace, whose host side sends what goes out (tx) and
 # receives what comes back (rx). A key egress is xray's own outbound and has
-# neither. Until 2.32 only AdGuard was counted, and the diagnostics page said
-# "not a byte" for as long as the house rode the cascade.
-_EGRESS_IFACE = {"amnezia": "veg-am", "warp": "veg-am", "trusttunnel": "veg-tt", "fptn": "veth-fptn"}
+# neither. Drivers (egress_run.py) name their host-side veth vd<slot>:
+# FPTN's is vd0, AmneziaWG's (and WARP's, on its bridge) vd1, TrustTunnel's vd2;
+# the catalog gives each driver's ("iface"). Until 2.32 only AdGuard was
+# counted, and the diagnostics page said "not a byte" for as long as the house
+# rode the cascade.
 
 
 def _egress_counter(settings: dict) -> dict:
@@ -3544,8 +3571,9 @@ def _egress_counter(settings: dict) -> dict:
     label = _eg.label(settings, ident)
     if ident == "adguard":
         return {"kind": "acct", "label": label}
-    if ident in _EGRESS_IFACE:
-        return {"kind": "iface", "iface": _EGRESS_IFACE[ident], "label": label}
+    iface = _eg.fixed().get(ident, {}).get("iface")
+    if iface:
+        return {"kind": "iface", "iface": iface, "label": label}
     return {"kind": "none", "label": label}
 
 
@@ -3590,6 +3618,29 @@ def _egress_config_mtime(ident: str) -> Optional[int]:
         return None
 
 
+def _driver_facts(ident: str) -> dict:
+    """
+    What the page needs to draw a driver's forms from its manifest: each
+    input's kind and limits, and for a stored one only whether it is set --
+    a token or a config never goes back to the page.
+    """
+    m = _eg.drivers().get(ident) or {}
+    plain = {i["key"] for i in _eg.plain_inputs(m)}
+    inputs = []
+    for i in m.get("inputs", []):
+        d = {k: i[k] for k in ("key", "type", "label", "required", "secret", "default",
+                               "choices", "min", "max") if k in i}
+        if _eg.stored(i):
+            d.update(stored=True, set=(_eg.EGRESS_DIR / ident / i.get("file", i["key"])).is_file())
+        else:
+            d["param"] = i["key"] in plain
+        inputs.append(d)
+    signed = _ds().record().get(ident)
+    return {"kind": m.get("kind"), "inputs": inputs,
+            "via": (m.get("port") or {}).get("host") if m.get("kind") == "port" else None,
+            "signed": {"version": signed.get("version")} if signed else None}
+
+
 @app.get("/api/egresses")
 async def get_egresses(u: str = Depends(auth_dep)):
     """Every egress in the user's order, with what it is doing right now."""
@@ -3606,14 +3657,15 @@ async def get_egresses(u: str = Depends(auth_dep)):
         row = {"id": e, "label": c["label"], "cascade": e in _eg.CASCADE, "kind": "key" if c.get("key") else e,
                "configured": _eg.configured(e), "enabled": _eg.enabled(s, e),
                "primary": bool(cands) and cands[0] == e, "active": e == active,
-               "alive": ok, "service": _unit_state(c["unit"]) if "unit" in c else
-               _unit_state(cat[c["via"]]["unit"]) if c.get("via") else
+               "alive": ok, "service": _unit_state(_eg.unit(e)) if c.get("driver") else
                xray if c.get("key") else _unit_state("adguardvpn.service"),
                "socks": "%s:%s" % _eg.socks(s, e),
                "config_updated": _egress_config_mtime(e),
                "prev_available": _egress_prev_path(e) is not None,
                "params": _eg.params(s, e), "pinned": _eg.pinned_rules(s, e),
                "config_facts": _egress_config_facts(e)}
+        if c.get("driver"):
+            row["driver"] = _driver_facts(e)
         if c.get("key"):
             k = _eg.key_server(s, e)
             row.update(prev_available=bool(k.get("prev_key")), config_updated=k.get("updated"),
@@ -3741,7 +3793,7 @@ async def set_egress_config(ident: str, req: EgressConfigReq, u: str = Depends(a
     os.replace(tmp, target)
     restarted = False
     if _eg.enabled(load_settings(), ident):
-        subprocess.run(["systemctl", "restart", _eg.CATALOG[ident]["unit"]], capture_output=True)
+        subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
         restarted = True
     return {"ok": True, "restarted": restarted}
 
@@ -3757,21 +3809,157 @@ async def set_egress_params(ident: str, req: EgressParamsReq, u: str = Depends(a
     kept apart from the server-issued file and applied over it at every start.
     The egress reconnects; if it carries the house, the house waits a moment.
     """
-    if ident not in _eg.CASCADE:
+    if ident not in _eg.CASCADE and not _eg.plain_inputs(_eg.drivers().get(ident) or {}):
         raise HTTPException(400, "У этого выхода нет таких параметров")
     try:
         clean = _eg.clean_params(ident, req.params)
     except ValueError as e:
         raise HTTPException(400, str(e))
     s = load_settings()
+    if ident not in _eg.CASCADE:
+        # Any other driver: the keys sent change, the rest stay; None is "back
+        # to the driver's default".
+        merged = _eg.params(s, ident)
+        merged.update(clean)
+        clean = {k: v for k, v in merged.items() if v is not None}
     s.setdefault("egresses", {}).setdefault(ident, {})["params"] = clean
     save_settings(s)
     restarted = False
     if _eg.enabled(s, ident):
-        subprocess.run(["systemctl", "restart", _eg.CATALOG[ident]["unit"]], capture_output=True)
+        subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
         restarted = True
     return {"ok": True, "params": clean, "restarted": restarted,
             "was_active": _eg.active(s) == ident}
+
+
+class EgressInputReq(BaseModel):
+    text: str
+
+
+def _ds():
+    """driver_store, imported the way egresses.py imports the runner."""
+    _eg._runner()
+    import driver_store
+    return driver_store
+
+
+# The last catalog read, so opening the page does not fetch from GitHub each
+# time; "Проверить" (refresh) always does.
+_signed_cache: dict = {"t": 0.0, "body": None}
+_SIGNED_TTL = 600
+
+
+def _signed_catalog(refresh: bool) -> dict:
+    ds = _ds()
+    error = None
+    if refresh or _signed_cache["body"] is None or time.time() - _signed_cache["t"] > _SIGNED_TTL:
+        try:
+            m = ds.fetch()
+        except ds.Refused as e:
+            error = str(e)
+            m = ds.accepted()
+    else:
+        m = ds.accepted()
+    body = {"error": error, "serial": None, "issued": None, "drivers": []}
+    if m is not None:
+        body.update(serial=m["serial"], issued=m["issued"], drivers=ds.offered(m))
+    if error is None:
+        _signed_cache.update(t=time.time(), body=body)
+    return body
+
+
+@app.get("/api/drivers/signed")
+async def get_signed_drivers(refresh: bool = False, u: str = Depends(auth_dep)):
+    """
+    The drivers the signed component manifest offers and what each would do
+    here: install, update, already current, or shipped with Shunt.
+    """
+    return await asyncio.get_running_loop().run_in_executor(None, _signed_catalog, refresh)
+
+
+@app.post("/api/drivers/{ident}/install")
+async def install_signed_driver(ident: str, u: str = Depends(auth_dep)):
+    """
+    Install or update a driver the verified manifest names. A new driver is
+    off until its page is filled in and it is turned on; an update of a
+    running one restarts it.
+    """
+    ds = _ds()
+
+    def run():
+        m = ds.fetch()
+        return ds.install(ident, m)
+    try:
+        res = await asyncio.get_running_loop().run_in_executor(None, run)
+    except ds.Refused as e:
+        raise HTTPException(400, str(e))
+    _signed_cache["body"] = None
+    print("signed driver %s %s %s" % ("updated" if res["updated"] else "installed", ident, res["version"]), flush=True)
+    return {"ok": True, **res}
+
+
+@app.delete("/api/drivers/{ident}")
+async def remove_signed_driver(ident: str, u: str = Depends(auth_dep)):
+    """Remove a driver installed from the manifest; it must be off first."""
+    ds = _ds()
+    s = load_settings()
+    if ident in (s.get("egresses") or {}) and _eg.enabled(s, ident):
+        raise HTTPException(400, "Сначала выключите этот выход")
+    try:
+        ds.remove(ident)
+    except ds.Refused as e:
+        raise HTTPException(400, str(e))
+    _signed_cache["body"] = None
+    print("signed driver removed: %s" % ident, flush=True)
+    return {"ok": True}
+
+
+@app.post("/api/egresses/{ident}/input/{key}")
+async def set_egress_input(ident: str, key: str, req: EgressInputReq, u: str = Depends(auth_dep)):
+    """
+    One stored input of a driver -- a file or a secret from its manifest --
+    written root-only where the runner reads it, the previous one kept
+    beside it. Like a config, it never goes back to the page.
+    """
+    m = _eg.drivers().get(ident)
+    inp = next((i for i in (m or {}).get("inputs", []) if i["key"] == key and _eg.stored(i)), None)
+    if inp is None:
+        raise HTTPException(404, "У этого выхода нет такого поля")
+    text = (req.text or "").replace("\r\n", "\n").strip()
+    if not text:
+        raise HTTPException(400, "Пустое значение")
+    if len(text) > 65536:
+        raise HTTPException(400, "Слишком большое значение")
+    if inp["type"] != "file" and "\n" in text:
+        raise HTTPException(400, "Нужна одна строка")
+    if "file" in inp and _EGRESS_CONFIG_FILE.get(ident) == inp["file"]:
+        try:
+            _check_egress_config(ident, text + "\n")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    d = _eg.EGRESS_DIR / ident
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d.parent, 0o700)
+    os.chmod(d, 0o700)
+    target = d / inp.get("file", key)
+    # FPTN's token is a link to /etc/fptn-client/token, which its own page
+    # writes too: the link stays, the file it names is replaced.
+    if target.is_symlink():
+        target = target.resolve()
+    if target.exists():
+        prev = target.with_name(target.name + ".prev")
+        prev.write_bytes(target.read_bytes())
+        os.chmod(prev, 0o600)
+    tmp = target.with_name(target.name + ".new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text + "\n")
+    os.replace(tmp, target)
+    restarted = False
+    if _eg.enabled(load_settings(), ident):
+        subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
+        restarted = True
+    return {"ok": True, "restarted": restarted}
 
 
 @app.post("/api/egresses/{ident}/restore")
@@ -3802,7 +3990,7 @@ async def restore_egress_credentials(ident: str, u: str = Depends(auth_dep)):
     s = load_settings()
     restarted = False
     if _eg.enabled(s, ident):
-        subprocess.run(["systemctl", "restart", _eg.CATALOG[ident]["unit"]], capture_output=True)
+        subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
         restarted = True
     return {"ok": True, "restarted": restarted}
 
@@ -3841,6 +4029,8 @@ async def set_egresses(req: EgressesReq, u: str = Depends(auth_dep)):
         elif _eg.is_key(e):
             _eg.key_server(s, e)["enabled"] = bool(on)
         else:
+            if on:
+                _eg.ensure_slot(e)        # a driver new to this gateway gets its address now
             s.setdefault("egresses", {}).setdefault(e, {})["enabled"] = bool(on)
     # Switching off the last tunnel would send the whole house out directly
     # without anyone having asked for that -- the one outcome this list exists
@@ -5708,15 +5898,17 @@ async def set_analytics_settings(req: AnalyticsSettingsReq, u: str = Depends(aut
 async def check_updates(u: str = Depends(auth_dep)):
     loop = asyncio.get_event_loop()
     xray_ver = get_xray_core_version()
-    xray_info, gw_info = await asyncio.gather(
+    xray_info, gw_info, comp = await asyncio.gather(
         loop.run_in_executor(None, _ft.check_xray_update, xray_ver),
         loop.run_in_executor(None, _ft.check_gateway_update, VERSION),
+        loop.run_in_executor(None, _components.check_components),
     )
     # Cache result
     s = load_settings()
-    s["update_cache"] = {"ts": int(time.time()), "xray": xray_info, "gateway": gw_info}
+    s["update_cache"] = {"ts": int(time.time()), "xray": xray_info, "gateway": gw_info,
+                         "components": comp}
     save_settings(s)
-    return {"xray": xray_info, "gateway": gw_info,
+    return {"xray": xray_info, "gateway": gw_info, "components": comp,
             "checked_at": datetime.now(timezone.utc).isoformat()}
 
 @app.get("/api/updates/cached")
@@ -5726,29 +5918,13 @@ async def get_cached_updates(u: str = Depends(auth_dep)):
 
 @app.post("/api/updates/xray-core")
 async def update_xray_core(u: str = Depends(auth_dep)):
-    """Update xray-core binary. Requires explicit confirmation via ?confirm=1."""
-    # This endpoint only performs the update — caller must confirm in UI
-    s = load_settings()
-    cached = s.get("update_cache", {}).get("xray", {})
-    tag = cached.get("latest")
-    if not tag:
-        raise HTTPException(400, "Run /api/updates/check first")
-    if not cached.get("update_available", False):
-        return {"ok": True, "message": "Already up to date"}
-    current_ver = get_xray_core_version()
-    # Snapshot before update
-    snap_id = create_snapshot("pre_xray_update")
-    loop = asyncio.get_event_loop()
-    ok, msg = await loop.run_in_executor(
-        None, _ft.download_and_install_xray, f"v{tag}")
-    if ok:
-        subprocess.run(["systemctl", "restart", "shunt"], capture_output=True)
-        get_xray_core_version._cache = tag  # type: ignore[attr-defined]
-        _db.log_update("xray-core", current_ver, tag, "ok", msg)
-        return {"ok": True, "message": msg, "snapshot_id": snap_id}
-    else:
-        _db.log_update("xray-core", current_ver, tag, "error", msg)
-        return {"ok": False, "error": msg, "snapshot_id": snap_id}
+    """
+    Retired in component-updates stage 1: it installed whatever upstream
+    called latest, unverified, over a file dpkg owns, inside this request,
+    and never checked the result. Stage 2's updater replaces it.
+    """
+    raise HTTPException(410, "Обновление xray отсюда отключено: оно вернётся с проверкой и откатом")
+
 
 class AutoUpdateReq(BaseModel):
     auto: bool

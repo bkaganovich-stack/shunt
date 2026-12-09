@@ -1,129 +1,142 @@
-# Профили маршрутизации
+# Routing profiles
 
-Профиль — общая модель для всей сети, устройств и групп. Xray-конфигурация и
-предпросмотр используют один упорядоченный набор правил. Интерфейс остаётся
-статическим HTML/CSS/JavaScript: сборка и дополнительные зависимости не нужны.
+A profile is one model for the whole network, for devices and for groups. The
+Xray configuration and the preview use the same ordered set of rules. The
+interface stays static HTML/CSS/JavaScript: no build step and no extra
+dependencies.
 
-## Приоритеты
+## Priorities
 
-Локальные/служебные назначения и адрес VPN-сервера защищены первыми. Затем
-применяются общие ручные правила (direct раньше tunnel), политика устройства,
-политика его группы, подписки и общий профиль. Явная политика устройства
-перекрывает профиль сети. Аварийный профиль «Всё напрямую» отключает туннелирование
-для всей сети, в том числе для устройств с собственными политиками.
+Local and service destinations and the VPN server's address are protected
+first. Then come the global manual rules (direct before tunnel), the device's
+policy, its group's policy, subscriptions and the network profile. An explicit
+device policy overrides the network profile. The emergency profile "All direct"
+turns tunnelling off for the whole network, devices with their own policies
+included.
 
-В «Только заблокированное» порядок такой:
+In "Blocked sites only" the order is:
 
-1. `geosite:ru-available-only-inside` → напрямую.
-2. Свои правила профиля, затем Apple CDN (если включён), точные исключения профиля, включённые наборы сервисов,
-   найденные проверкой домены, `geosite:ru-blocked` → туннель.
-3. Видеозвонки (если включены) → напрямую.
-4. Найденные проверкой адреса → туннель.
-5. `geosite:category-ru` и `geoip:ru` → напрямую.
-6. Защита общих фронтендов Google от слишком широких IP-записей.
-7. Выбранные `geoip:ru-blocked`, `geoip:ru-blocked-community` → туннель.
-8. Существующее исключение TCP/5228 → напрямую; затем маршрут по умолчанию.
+1. `geosite:ru-available-only-inside` → direct.
+2. The profile's custom rules, then Apple CDN (if on), the profile's exact
+   exceptions, the enabled service sets, domains found by probing,
+   `geosite:ru-blocked` → tunnel.
+3. Video calls (if on) → direct.
+4. Addresses found by probing → tunnel.
+5. `geosite:category-ru` and `geoip:ru` → direct.
+6. Protection of shared Google frontends from overly broad IP entries.
+7. The chosen `geoip:ru-blocked`, `geoip:ru-blocked-community` → tunnel.
+8. The existing TCP/5228 exception → direct; then the default route.
 
-`ru-blocked` уже включает antifilter-download-community, поэтому по умолчанию
-отдельного дублирующего подключения нет. На вкладке «Списки и сервисы» выпадающий
-список предлагает все фактически установленные категории geosite.dat и geoip.dat,
-которые ещё не подключены к профилю. Выберите категорию и нажмите «Добавить список».
-Большой список может увеличить расход памяти; его расширение не гарантирует
-доступность всех ресурсов страницы. Любой подключённый список можно временно
-отключить чекбоксом или удалить из профиля; удалённый список снова доступен в
-выпадающем списке, а «Вернуть стандартные настройки» возвращает заводской состав.
-Изменения применяются после «Сохранить».
-Отсутствующий новый список отклоняется до сохранения, включая неактивные профили.
-URL подписки, внешние .dat и фильтры @attribute здесь не поддерживаются.
+`ru-blocked` already includes antifilter-download-community, so by default
+there is no separate duplicate list. On the "Lists and services" tab a
+drop-down offers every geosite.dat and geoip.dat category actually installed
+that is not yet in the profile. Choose a category and press "Add list". A large
+list can raise memory use; adding it does not guarantee that every resource of
+a page is reachable. Any list in the profile can be switched off for a while
+with its checkbox or removed from the profile; a removed list is offered in the
+drop-down again, and "Restore profile defaults" brings back the factory set.
+Changes apply after "Save". A new list that is missing is rejected before
+saving, inactive profiles included. Subscription URLs, external .dat files and
+@attribute filters are not supported here.
 
-На вкладке «Свои правила» добавляются до 100 правил: точный домен, домен со всеми
-поддоменами, IPv4/IPv6-адрес или подсеть CIDR; маршрут — напрямую либо через туннель.
-Значения и маршрут можно редактировать в строке, стрелки меняют приоритет, крестик
-удаляет правило. Первое совпадение определяет маршрут. Свои правила действуют
-раньше Apple CDN, исключений диагностики, сервисов и списков, но после частных
-сетей, общих ручных правил и защищённых ru-available-only-inside. Они относятся
-только к выбранному профилю и учитываются при назначении его устройству/группе.
-Аварийный «Всё напрямую» по-прежнему не допускает туннелирования.
-Старые точные исключения и результаты диагностики остаются отдельным блоком
-на той же вкладке. Сброс и отмена сохраняют прежнюю изоляцию профилей.
+The "Custom rules" tab takes up to 100 rules: an exact domain, a domain with all
+its subdomains, an IPv4/IPv6 address or a CIDR subnet; the route is direct or
+through the tunnel. Values and routes can be edited in the row, the arrows
+change priority, the cross deletes a rule. The first match decides the route.
+Custom rules apply before Apple CDN, diagnostic exceptions, services and lists,
+but after private networks, the global manual rules and the protected
+ru-available-only-inside. They belong only to the selected profile and count
+when that profile is assigned to a device or group. The emergency "All direct"
+still allows no tunnelling. The old exact exceptions and diagnostic results
+stay as a separate block on the same tab. Reset and undo keep profiles isolated
+as before.
 
-Наборы OpenAI, Anthropic, YouTube и Telegram содержат видимые в интерфейсе
-доменные правила и ссылки на источники. Они включены по умолчанию для
-«Только заблокированное». Это проверенные по источникам основные назначения,
-не гарантия полного охвата любого клиента/будущей зависимости. Общие CDN и
-сторонние аналитические сервисы целиком не перенаправляются. Для Telegram-клиентов,
-подключающихся по IP, нужны также IP-списки. Наборы обновляются с Shunt, геобазы —
-отдельно. Изменение настроек не проверяет доступность всех доменов автоматически.
+The OpenAI, Anthropic, YouTube and Telegram sets hold domain rules and source
+links that are visible in the interface. They are on by default for "Blocked
+sites only". They are the main destinations, checked against their sources,
+not a guarantee of covering every client or future dependency. Shared CDNs and
+third-party analytics are not redirected wholesale. Telegram clients that
+connect by IP also need IP lists. The sets are updated with Shunt; the geo
+databases separately. Changing settings does not check every domain's
+reachability automatically.
 
-## Редактирование и история
+## Editing and history
 
-- `profile_overrides` хранит изменения стандартных профилей.
-- `custom_profiles` хранит именованные копии с исходным состоянием и семейством.
-- `profile_history` хранит одно предыдущее состояние каждого профиля.
-- **Вернуть стандартные настройки профиля** восстанавливает заводские настройки
-  этого профиля. Для копии сброс восстанавливает её состояние на момент создания.
-- **Отменить последнее изменение** восстанавливает последнее сохранённое состояние
-  этого профиля; отменить можно в том числе сброс. Отмена одношаговая и потребляет
-  запись истории, это не переключатель между двумя версиями.
-- Общие ручные правила, DNS, VPN-серверы, настройки сети и другие профили при этих
-  действиях сохраняются. Прежние глобальные переключатели Apple/видеозвонков
-  интерпретируются как старые предпочтения до явного изменения отдельного профиля.
-- «Изменён» означает отличие от заводского состояния (для копии — от её исходного).
-- Сохранение используемого профиля применяет конфигурацию; неиспользуемого — только
-  сохраняет настройки. Создание копии не переключает активный профиль.
-- Ревизия формы предотвращает перезапись настроек устаревшей вкладкой.
+- `profile_overrides` holds changes to the standard profiles.
+- `custom_profiles` holds named copies with their original state and family.
+- `profile_history` holds one previous state of each profile.
+- **Restore profile defaults** brings back the factory settings of this
+  profile. For a copy, the reset brings back its state at the time it was
+  created.
+- **Undo last change** brings back the last saved state of this profile; a
+  reset can be undone too. Undo is one step and uses up the history entry; it
+  is not a switch between two versions.
+- The global manual rules, DNS, VPN servers, network settings and other
+  profiles are kept through these actions. The old global Apple and video-call
+  switches are read as old preferences until a profile is explicitly changed.
+- "Modified" means different from the factory state (for a copy, from its
+  original).
+- Saving the profile in use applies the configuration; saving one not in use
+  only saves the settings. Creating a copy does not switch the active profile.
+- A form revision stops a stale tab from overwriting the settings.
 
-Все изменения проходят проверку перед записью. Неудачное применение не сохраняет
-новые настройки профиля. Xray пока перезапускается при применении: это может
-прервать текущие соединения. Горячая замена правил в эту версию не входит.
+Every change is validated before it is written. A failed apply does not save
+the new profile settings. Xray is still restarted on apply, which can break
+current connections. Hot-swapping rules is not part of this version.
 
-## Проверка и диагностика
+## Checking and diagnostics
 
-**Предпросмотр** принимает домен/HTTPS-адрес, черновик профиля и необязательный
-IP устройства. Он объясняет результат конфигурации; это не трасса реально
-прошедшего пакета. В отсутствие IP устройства показывается общий профиль.
-Предпросмотр не учитывает правило конкретного порта TCP/5228. Неизвестные DNS/IP
-и различия между адресами CDN ограничивают точность прогноза.
+**Preview** takes a domain or HTTPS address, a draft profile and an optional
+device IP. It explains what the configuration does; it is not a trace of a
+packet that actually went through. Without a device IP it shows the network
+profile. Preview does not account for the specific TCP/5228 port rule. Unknown
+DNS or IPs and differences between CDN addresses limit how accurate the
+prediction is.
 
-**Диагностика** делает два ограниченных HTTPS-запроса `/` к одному публичному
-IP: с WAN-интерфейса и через SOCKS активного выхода. Домен сохраняется для SNI
-и проверки TLS-сертификата. Адрес закреплён после проверки DNS; локальные,
-служебные и смешанные ответы отвергаются. DNS — максимум 5 секунд, запросы —
-12 секунд каждый, параллельно; максимум ответа — 1 MiB. Перенаправления не
-выполняются. Пароли, cookies, URL-путь и query из вставленной ссылки не передаются.
+**Diagnostics** makes two limited HTTPS requests for `/` to one public IP: from
+the WAN interface and through the active egress's SOCKS. The domain is kept for
+SNI and for checking the TLS certificate. The address is pinned after the DNS
+check; local, service and mixed answers are rejected. DNS gets at most 5
+seconds, the requests 12 seconds each, in parallel; a response is capped at
+1 MiB. Redirects are not followed. Passwords, cookies, the URL path and the
+query of a pasted link are not sent.
 
-Отчёт показывает DNS-адреса, проверенный IP, HTTP-коды, транспортные ошибки и
-времена. Отказ/транспортная ошибка напрямую и HTTP 2xx через туннель дают
-предложение точного доменного исключения. 3xx, 429, 5xx и незавершённые ответы
-не подтверждают рабочий обход. Оба неудачных пути не доказывают, что сайт «лежит».
-Авторизация, JavaScript, ресурсы страницы и фактический браузер не проверяются;
-причина ограничения не приписывается РКН или владельцу сайта без доказательств.
-Проверка одного IP не исключает проблемы IPv6 или другого узла CDN.
+The report shows the DNS addresses, the IP checked, HTTP codes, transport
+errors and timings. A refusal or transport error direct, with HTTP 2xx through
+the tunnel, leads to a proposed exact domain exception. 3xx, 429, 5xx and
+unfinished responses do not confirm that the bypass works. Both paths failing
+does not prove that the site is down. Authorization, JavaScript, page resources
+and a real browser are not checked; the cause of a restriction is not
+attributed to Roskomnadzor or to the site's owner without evidence. Checking one
+IP does not rule out problems with IPv6 or with another CDN node.
 
-Применение отчёта — отдельное действие: добавляется `full:hostname` только в
-выбранный профиль, без изменения общих ручных правил. Запись видна в настройках,
-её можно удалить или отменить последнее изменение. Это постоянное явное
-исключение без автоматического TTL. Если более приоритетное правило перекрывает
-исключение или туннель не настроен, применение отвергается. Отчёт действует
-15 минут; смена профиля настроек, выхода или DNS требует повторной диагностики.
-Отчёты хранятся только в памяти процесса и пропадают при перезапуске веб-службы.
-Прямые ключевые Xray-выходы без SOCKS пока не поддерживают сравнительную пробу:
-отчёт показывает недоступный путь и не предлагает автоматического исправления.
+Applying a report is a separate action: it adds `full:hostname` to the selected
+profile only, without changing the global manual rules. The entry is visible in
+the settings; it can be deleted, or the last change undone. It is a permanent,
+explicit exception with no automatic TTL. If a higher-priority rule overrides
+the exception, or the tunnel is not set up, applying is refused. A report is
+valid for 15 minutes; a change of the settings profile, egress or DNS requires
+running the diagnostics again. Reports live only in the process's memory and
+are lost when the web service restarts. Direct key-based Xray egresses without
+SOCKS do not support the comparison probe yet: the report shows the path as
+unavailable and offers no automatic fix.
 
-## Обновление баз
+## Database updates
 
-Штатный systemd-таймер ежедневно проверяет upstream. Загрузка защищена от
-параллельных запусков. До замены проверяется наличие нужных категорий и, если
-установлен Xray, его конфигурация с новыми базами. Полные файлы заменяются через
-rename; версия и дата записываются в `geo-version.json`. Неизменившиеся файлы
-не вызывают перезапуск. Обновления с изменившимися данными пока требуют перезапуска.
-Пользовательские задания планировщика сохраняют свой ранее заданный интервал.
+The stock systemd timer checks upstream daily. The download is protected from
+parallel runs. Before replacing anything, it checks that the needed categories
+are present and, if Xray is installed, its configuration with the new
+databases. Whole files are replaced with rename; the version and date are
+written to `geo-version.json`. Unchanged files do not cause a restart. Updates
+with changed data still require a restart. User scheduler jobs keep the
+interval set earlier.
 
-## Проверка перед установкой
+## Checks before installing
 
-Автотесты покрывают модель, приоритеты, устройства/группы, изоляцию reset/undo,
-ошибки применения, устаревшие формы, DNS/SSRF, ограничение запросов, привязку
-рекомендации к выходу и обновление геобаз. Локальный `tests/ui_fixture.py` —
-демонстрационный сервер с явно тестовыми данными; он не обращается к шлюзу.
-Для подтверждения доступности конкретных сайтов требуется проверка на настоящем
-WAN и VPN домашнего шлюза после установки. Локальные тесты этого не доказывают.
+The automated tests cover the model, priorities, devices and groups,
+reset/undo isolation, apply errors, stale forms, DNS/SSRF, request limits,
+tying a recommendation to an egress, and geo database updates. The local
+`tests/ui_fixture.py` is a demo server with clearly marked test data; it does
+not contact the gateway. Confirming that particular sites are reachable needs a
+check on the home gateway's real WAN and VPN after installing. The local tests
+do not prove that.

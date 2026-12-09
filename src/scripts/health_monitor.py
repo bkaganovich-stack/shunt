@@ -71,6 +71,7 @@ ACCESS_LOG      = BASE / "logs" / "access.log"
 # client sends from, as the host sees it on the veth.
 EGRESS_SOURCES  = {"amnezia": "192.168.244.6", "trusttunnel": "192.168.244.10"}
 AWG             = ["ip", "netns", "exec", "amnezia", "/opt/shunt/egress/bin/awg"]
+AWG_UNIT        = "shunt-driver@amnezia"   # egress_run.py since 2.34.0~beta6
 AWG_STALE_SEC   = 180    # WireGuard re-handshakes every 2 min while it talks
 AWG_RESTART_GAP = 900    # at most one restart per 15 min
 ACCESS_MAX      = 200 * 1024 * 1024   # bytes (actual blocks) before rotation
@@ -350,6 +351,24 @@ def lease_resolvers() -> list[str]:
                         out.append(a)
     return out[:4]
 
+def settings_resolvers() -> list[str]:
+    """
+    The resolvers the user set for direct names (dns.upstream_ru). iptables.sh
+    routes them directly too (direct_dns): on 2026-12-08 the provider's own
+    resolvers stopped answering, Yandex DNS was added here as a fallback, and
+    this monitor kept deleting its rules because the lease did not name it.
+    """
+    try:
+        ru = json.loads(SETTINGS.read_text()).get("dns", {}).get("upstream_ru", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for a in ru:
+        a = a.split("#", 1)[0] if isinstance(a, str) else ""      # dnsmasq's address#port
+        if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", a) and a not in out:
+            out.append(a)
+    return out[:8]
+
 def resolver_rules_present() -> set[str]:
     """Destinations of the priority-50 'to X lookup main' rules, fixed ones included."""
     got = set()
@@ -368,14 +387,19 @@ def sync_resolver_rules() -> None:
     answer. With no lease at all, leave everything as it is: a stale resolver
     cannot be told from a current one.
     """
-    want = lease_resolvers()
+    lease = lease_resolvers()
+    chosen = settings_resolvers()
+    want = lease + [a for a in chosen if a not in lease]
     if not want:
         return
     have = resolver_rules_present()
     for a in want:
         if a not in have:
-            log(f"AUTO-FIX: ISP resolver {a} has no direct-route rule -> adding it")
+            who = "ISP resolver" if a in lease else "resolver for direct names"
+            log(f"AUTO-FIX: {who} {a} has no direct-route rule -> adding it")
             run("ip", "rule", "add", "to", f"{a}/32", "priority", "50", "lookup", "main")
+    if not lease:
+        return          # no lease: a stale resolver cannot be told from a current one
     for a in sorted(have - set(want) - FIXED_DIRECT_DST):
         log(f"AUTO-FIX: {a} is no longer an ISP resolver in the lease -> removing its rule")
         run("ip", "rule", "del", "to", f"{a}/32", "priority", "50", "lookup", "main")
@@ -496,14 +520,14 @@ def check_awg(state: dict, now: float | None = None) -> dict:
     reaches the internet -- a dead WAN is not the tunnel's fault.
     """
     now = now or time.time()
-    if not svc_active("shunt-egress@amnezia"):
+    if not svc_active(AWG_UNIT):
         state.pop("awg_stale", None)
         return state
     age = awg_handshake_age(now)
     if age is not None and age <= AWG_STALE_SEC:
         state.pop("awg_stale", None)
         return state
-    if unit_up_for("shunt-egress@amnezia") < AWG_STALE_SEC:
+    if unit_up_for(AWG_UNIT) < AWG_STALE_SEC:
         return state                      # just started: give it its first handshake
     if not reaches_internet():
         return state
@@ -514,8 +538,8 @@ def check_awg(state: dict, now: float | None = None) -> dict:
         run("conntrack", "-D", "-s", EGRESS_SOURCES["amnezia"])
         state["awg_stale"] = now
     elif now - stale >= AWG_STALE_SEC and now - float(state.get("awg_restart_at") or 0) >= AWG_RESTART_GAP:
-        log("AUTO-FIX: AmneziaWG still silent -> restart shunt-egress@amnezia")
-        run("systemctl", "restart", "shunt-egress@amnezia", timeout=120)
+        log("AUTO-FIX: AmneziaWG still silent -> restart %s" % AWG_UNIT)
+        run("systemctl", "restart", AWG_UNIT, timeout=120)
         state["awg_restart_at"] = now
         state["awg_stale"] = now
     return state

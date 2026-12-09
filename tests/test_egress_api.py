@@ -38,7 +38,7 @@ def api(monkeypatch):
 def test_listing_is_in_the_users_order_with_state(api):
     client, *_ = api
     d = client.get("/api/egresses").json()
-    assert [e["id"] for e in d["egresses"]] == ["adguard", "amnezia", "trusttunnel", "fptn", "warp"]
+    assert [e["id"] for e in d["egresses"]] == ["adguard", "amnezia", "trusttunnel", "fptn", "warp", "openvpn"]
     row = {e["id"]: e for e in d["egresses"]}
     assert row["adguard"]["primary"] and row["adguard"]["active"] and row["adguard"]["alive"]
     assert not row["amnezia"]["enabled"] and row["amnezia"]["configured"]
@@ -51,14 +51,14 @@ def test_enabling_a_cascade_egress_starts_its_unit(api):
     r = client.put("/api/egresses", json={"enabled": {"amnezia": True}})
     assert r.status_code == 200, r.text
     assert state["egresses"]["amnezia"]["enabled"]
-    assert ["systemctl", "enable", "--now", "shunt-egress@amnezia.service"] in runs
+    assert ["systemctl", "enable", "--now", "shunt-driver@amnezia.service"] in runs
     assert applied == []          # still a reserve: nothing re-routed
 
 
 def test_moving_a_live_egress_to_the_top_takes_over_at_once(api):
     client, state, runs, applied, _ = api
     client.put("/api/egresses", json={"enabled": {"amnezia": True}})
-    r = client.put("/api/egresses", json={"order": ["amnezia", "adguard", "trusttunnel", "fptn", "warp"]})
+    r = client.put("/api/egresses", json={"order": ["amnezia", "adguard", "trusttunnel", "fptn", "warp", "openvpn"]})
     assert r.json()["active"] == "amnezia" and applied == ["egress_order"]
 
 
@@ -67,7 +67,7 @@ def test_a_dead_new_primary_is_left_to_the_fallback_loop(api):
     client.put("/api/egresses", json={"enabled": {"amnezia": True}})
     alive["192.168.244.6:1083"] = False
     state["egress_active"] = "adguard"
-    r = client.put("/api/egresses", json={"order": ["amnezia", "adguard", "trusttunnel", "fptn", "warp"]})
+    r = client.put("/api/egresses", json={"order": ["amnezia", "adguard", "trusttunnel", "fptn", "warp", "openvpn"]})
     assert r.json()["active"] == "adguard" and applied == []
 
 
@@ -117,7 +117,7 @@ def test_config_is_saved_private_with_the_previous_one_kept(api, cfgdir):
     assert f.read_text() == AWG_OK and stat.S_IMODE(os.stat(f).st_mode) == 0o600
     assert (cfgdir / "amnezia" / "awg.conf.prev").read_text() == "old\n"
     assert stat.S_IMODE(os.stat(cfgdir / "amnezia").st_mode) == 0o700
-    assert ["systemctl", "restart", "shunt-egress@amnezia.service"] in runs
+    assert ["systemctl", "restart", "shunt-driver@amnezia.service"] in runs
     assert "PrivateKey" not in r.text
 
 
@@ -164,7 +164,7 @@ def test_adguard_and_fptn_switch_here_too(api):
     client, state, runs, applied, _ = api
     r = client.put("/api/egresses", json={"enabled": {"fptn": False}})
     assert r.status_code == 200 and state["fptn"]["enabled"] is False
-    assert ["systemctl", "disable", "--now", "shunt-fptn-egress.service"] in runs
+    assert ["systemctl", "disable", "--now", "shunt-driver@fptn.service"] in runs
     r = client.put("/api/egresses", json={"enabled": {"amnezia": True}})
     r = client.put("/api/egresses", json={"enabled": {"adguard": False}})
     assert r.status_code == 200 and state["adguard"]["enabled"] is False
@@ -188,7 +188,7 @@ def test_params_are_validated_saved_apart_and_reconnect(api):
     r = client.put("/api/egresses/amnezia/params", json=body)
     assert r.status_code == 200, r.text
     assert state["egresses"]["amnezia"]["params"] == body["params"]
-    assert ["systemctl", "restart", "shunt-egress@amnezia.service"] in runs
+    assert ["systemctl", "restart", "shunt-driver@amnezia.service"] in runs
     assert client.put("/api/egresses/amnezia/params", json={"params": {"mtu": 900}}).status_code == 400
     assert client.put("/api/egresses/adguard/params", json={"params": {}}).status_code == 400
     row = next(e for e in client.get("/api/egresses").json()["egresses"] if e["id"] == "amnezia")
@@ -274,7 +274,7 @@ def test_keys_take_part_in_order_and_switches(api):
     client, state, runs, applied, alive = api
     ident = _add(client)
     alive["127.0.0.1:11001"] = True
-    order = [ident, "adguard", "amnezia", "trusttunnel", "fptn", "warp"]
+    order = [ident, "adguard", "amnezia", "trusttunnel", "fptn", "warp", "openvpn"]
     r = client.put("/api/egresses", json={"order": order})
     assert r.status_code == 200 and r.json()["active"] == ident
     r = client.put("/api/egresses", json={"enabled": {ident: False}})

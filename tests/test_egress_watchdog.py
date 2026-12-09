@@ -467,3 +467,86 @@ class TestServiceEgress:
         wd.refused_services(via)
         assert seen["https://gemini.google.com/app"] == "192.168.244.6:1086"
         assert via == {"Gemini": "Cloudflare WARP (через каскад)"}
+
+
+class TestKeepalive:
+    """
+    TrustTunnel's client sends nothing while idle, and an idle connection to
+    Riga is forgotten on the way after 15-25 minutes; the first request after
+    that hangs until a health check times out. A request every four minutes
+    kept it up for two hours without one reconnect (2026-12-09).
+    """
+    def _settings(self, tmp_path, monkeypatch, tt_on=True):
+        p = tmp_path / "settings.json"
+        p.write_text(json.dumps({"egress_order": ["amnezia", "trusttunnel"],
+                                 "egresses": {"amnezia": {"enabled": True},
+                                              "trusttunnel": {"enabled": tt_on}}}))
+        monkeypatch.setattr(wd, "SETTINGS", p)
+        wd.LOG = tmp_path / "agwatch.log"
+        import egresses
+        monkeypatch.setattr(egresses, "configured", lambda ident, base=None: True)
+        monkeypatch.setattr(egresses, "keepalive",
+                            lambda ident: 240 if ident == "trusttunnel" else None)
+        poked = []
+        monkeypatch.setattr(wd, "poke", lambda socks: poked.append(socks) or True)
+        return egresses, poked
+
+    def test_only_an_egress_that_asks_for_it_is_kept_alive(self, tmp_path, monkeypatch):
+        eg, poked = self._settings(tmp_path, monkeypatch)
+        state = {}
+        wd.keep_alive(state, now=1000.0)
+        tt = "%s:%s" % eg.socks(json.loads(wd.SETTINGS.read_text()), "trusttunnel")
+        assert poked == [tt]
+        assert state["keepalive"] == {"trusttunnel": 1000.0}
+
+    def test_not_again_before_its_interval(self, tmp_path, monkeypatch):
+        _, poked = self._settings(tmp_path, monkeypatch)
+        state = {}
+        # The watchdog runs once a minute: a poke is due once the next run
+        # would come too late, so the gaps stay within the interval.
+        for now in (1000.0, 1060.0, 1120.0, 1180.0, 1240.0, 1300.0, 1360.0):
+            wd.keep_alive(state, now=now)
+        assert len(poked) == 3                      # at 1000, 1180 and 1360
+
+    def test_a_switched_off_egress_is_left_alone(self, tmp_path, monkeypatch):
+        _, poked = self._settings(tmp_path, monkeypatch, tt_on=False)
+        wd.keep_alive({}, now=1000.0)
+        assert poked == []
+
+    def test_a_failed_poke_is_logged_and_not_retried_at_once(self, tmp_path, monkeypatch):
+        _, _ = self._settings(tmp_path, monkeypatch)
+        poked = []
+        monkeypatch.setattr(wd, "poke", lambda socks: poked.append(socks) and False)
+        state = {}
+        wd.keep_alive(state, now=1000.0)
+        wd.keep_alive(state, now=1060.0)
+        assert len(poked) == 1
+        assert "trusttunnel" in wd.LOG.read_text()
+
+    def test_unreadable_settings_poke_nothing(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(wd, "SETTINGS", tmp_path / "missing.json")
+        monkeypatch.setattr(wd, "poke", lambda socks: pytest.fail("poked"))
+        wd.keep_alive({}, now=1000.0)
+
+    def test_main_keeps_alive_even_when_the_ladder_fails(self, tmp_path, monkeypatch):
+        wd.STATE = tmp_path / "state.json"
+        wd.ATTENTION = tmp_path / "attention.json"
+        wd.LOG = tmp_path / "agwatch.log"
+        monkeypatch.setattr(wd, "wan_iface", lambda: "wan0")
+        monkeypatch.setattr(wd.dg, "ladder", lambda wan: UPLINK_DOWN)
+        monkeypatch.setattr(wd.dg, "remedy_allowed", lambda *a, **k: (False, "x"))
+        calls = []
+        monkeypatch.setattr(wd, "keep_alive", lambda state, now=None: calls.append(1))
+        assert wd.main() == 0
+        assert calls == [1]
+
+    def test_a_keepalive_that_raises_does_not_stop_the_watchdog(self, tmp_path, monkeypatch):
+        wd.STATE = tmp_path / "state.json"
+        wd.ATTENTION = tmp_path / "attention.json"
+        wd.LOG = tmp_path / "agwatch.log"
+        monkeypatch.setattr(wd, "wan_iface", lambda: "wan0")
+        monkeypatch.setattr(wd.dg, "ladder", lambda wan: HEALTHY)
+        monkeypatch.setattr(wd, "measure_mbit", lambda n: 50.0)
+        monkeypatch.setattr(wd, "keep_alive", lambda state, now=None: 1 / 0)
+        assert wd.main() == 0
+        assert json.loads(wd.STATE.read_text()) is not None

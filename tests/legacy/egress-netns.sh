@@ -21,10 +21,10 @@ BIN=/opt/shunt/egress/bin
 CFG=/opt/shunt/config/egress/$NAME
 RUN=/run/shunt-egress/$NAME
 BRIDGE_UID=65534          # nobody
-EGRESS_NET=192.168.244.0/28   # every egress's /30, routed via the veth (setup)
+EGRESS_NET=192.168.244.0/24   # every egress's /30, routed via the veth (setup)
 WAN=$(ip route show default | awk '/default/{print $5; exit}')
 
-# One /30 per egress inside 192.168.244.0/28, which iptables.sh excludes from
+# One /30 per egress inside 192.168.244.0/24, which iptables.sh excludes from
 # TPROXY as a whole (.0/30 is FPTN's).
 case "$NAME" in
     amnezia)     NS=amnezia;     TAG=am; SUB=192.168.244.4/30; HOSTIP=192.168.244.5; NSIP=192.168.244.6;  PORT=1083 ;;
@@ -109,7 +109,7 @@ setup() {
     # WAN: on 2026-11-27, with a route to 192.168.244.6 set up on Riga for an
     # emergency login, "nc -X 5 -x 192.168.244.6:1083 192.168.244.5 22"
     # answered with the gateway's sshd banner. So replies only, plus the one
-    # new connection a bridge needs across the /28: AmneziaWG's WARP port
+    # new connection a bridge needs across the /24: AmneziaWG's WARP port
     # falling back to TrustTunnel's (run_amnezia). Replies means the reply
     # direction: a flow the bridge opened through the tunnel is ESTABLISHED
     # too, and if the tunnel's route goes and the veth takes over, its next

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Turn the configuration files the cascade servers issue into what the egress
-clients on this gateway are started with. Pure text in, text out; the shell
-side (egress-netns.sh) owns namespaces and processes.
+clients on this gateway are started with. Pure text in, text out; the
+drivers' adapters call it, and the runner (egress_run.py) owns namespaces and
+processes.
 
 Two inputs, both written once by an administrator and kept root-only:
 
@@ -53,6 +54,46 @@ def _resolve4(host: str, tries: int = 3, pause: float = 2.0) -> str:
         if attempt + 1 < tries:
             time.sleep(pause)
     raise ValueError("cannot resolve %s%s" % (host, ": %s" % err if err else ""))
+
+
+# Asked by an adapter inside an egress's namespace, where there is no system
+# resolver (resolv.conf's 127.0.0.1 is the namespace's own loopback) and plain
+# port 53 is caught by the house's DNS interception on the way out. HTTPS to
+# an address needs neither. JSON API: Cloudflare's, then Google's.
+_DOH = ("https://1.1.1.1/dns-query?name=%s&type=A", "https://8.8.8.8/resolve?name=%s&type=A")
+
+
+def resolve4_doh(host: str, tries: int = 3, pause: float = 2.0, fetch=None) -> str:
+    """The IPv4 address of host over DoH; a ValueError if none is found."""
+    import json
+    import urllib.parse
+    import urllib.request
+    try:
+        ipaddress.IPv4Address(host)
+        return host
+    except ValueError:
+        pass
+
+    def _fetch(url):
+        req = urllib.request.Request(url, headers={"Accept": "application/dns-json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.loads(r.read())
+
+    fetch = fetch or _fetch
+    err: Exception | None = None
+    for attempt in range(tries):
+        for url in _DOH:
+            try:
+                data = fetch(url % urllib.parse.quote(host))
+                for a in data.get("Answer") or []:
+                    if a.get("type") == 1:
+                        return str(ipaddress.IPv4Address(a["data"]))
+                err = ValueError("no A record")
+            except (OSError, ValueError, KeyError, AttributeError) as e:
+                err = e
+        if attempt + 1 < tries:
+            time.sleep(pause)
+    raise ValueError("cannot resolve %s over DoH: %s" % (host, err))
 
 
 def split_awg(text: str, resolve=_resolve4, params: dict | None = None) -> tuple[str, dict]:
@@ -115,7 +156,7 @@ def tt_client(wizard: str, socks: str, user: str | None = None, password: str | 
     """
     Rewrite the setup wizard's client config for SOCKS-only use in a namespace.
 
-    egress-netns.sh puts the listener on the namespace's loopback and a bridge
+    The driver puts the listener on the namespace's loopback and a bridge
     in front of it, like every other egress: Shunt speaks to all of them as a
     plain SOCKS address. The client refuses a non-loopback listener without
     credentials, so they are written when given and required off loopback.
