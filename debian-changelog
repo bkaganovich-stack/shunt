@@ -1,3 +1,18 @@
+shunt (2.35.0) stable; urgency=medium
+
+  * A driver's uploads can be deleted: the access block of a driver egress
+    (OpenVPN, or any driver whose form comes from its manifest) has "Delete
+    saved data", which removes every stored input and the previous version
+    beside it, switching the egress off first. Refused while the egress, or
+    one riding on it, carries the house, and for the last egress switched on.
+  * WARP no longer shows as "not answering" while it works: the page's quick
+    check asks cp.cloudflare.com and Google at once, because Cloudflare
+    answers traffic from its own WARP with a bot challenge. A WARP moved to
+    the top of the list now takes over at once.
+  * tools/channel.sh shows a switched-off egress as "off", not "down".
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 09 Dec 2026 17:06:21 +0300
+
 shunt (2.35.0~beta2) unstable; urgency=low
 
   * WARP no longer shows as "not answering". The page's quick check asked
