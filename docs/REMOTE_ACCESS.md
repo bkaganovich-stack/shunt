@@ -1,7 +1,7 @@
 # Remote access to the gateway's own sshd
 
-Since 2.33.0. Off unless switched on under **Система → Настройки →
-Удалённый доступ к шлюзу**. Design approved by the owner on 2026-11-27.
+Since 2.33.0. Off unless switched on under **System → Settings →
+Remote access to the gateway**. Design approved by the owner on 2026-11-27.
 
 ## Why
 
@@ -83,7 +83,7 @@ out. Its address *inside* the tunnel does answer. Set it per road:
 Keys are road ids (an egress id or `house`; not `auto`), values are checked
 exactly like `host` (no port, whitespace or `%`), an empty value means "use
 `host`", and one bad entry refuses the whole save. On the page it is the
-collapsed "Другой адрес сервера для отдельных путей" block under the server
+collapsed "Another server address for particular paths" block under the server
 fields. Only where the ssh dials changes: the pinned host key is filed under
 `HostKeyAlias`, so the server still has to prove it is the same server. An
 override that does not validate (a hand-edited `settings.json`) is ignored
@@ -121,11 +121,11 @@ Written to `/run/shunt-remote-access/status.json`, shown on the page:
 
 | state | text on the page |
 |---|---|
-| off | Удалённый доступ выключен |
-| no config | Не настроен: нужен сервер и ключ сервера |
-| connecting | Подключаюсь к <host> через <road>… |
-| up | Работает через <road>, проверено <N> с назад |
-| failing | Не работает: <reason>, следующая попытка через <N> с |
+| off | Remote access is off |
+| no config | Not set up: a server and the server's key are needed |
+| connecting | Connecting to <host> through <road>… |
+| up | Working through <road>, checked <N> s ago |
+| failing | Not working: <reason>, next attempt in <N> s |
 
 `<reason>` is specific: host key mismatch, key refused, server unreachable
 on every road, port already taken on the server, probe got no banner. The
@@ -138,7 +138,7 @@ on every road, port already taken on the server, probe got no banner. The
   installed **disabled** and has `ConditionPathExists=` on the key, so even an
   enabled unit with no key does nothing. The page refuses to switch it on
   until the server, the gateway's key and the server's host key are all set.
-- The switch is on a card under **Система → Настройки**. On: `systemctl
+- The switch is on a card under **System → Settings**. On: `systemctl
   enable` and a restart; off: `disable --now`. It survives reboots. Saving
   the same values again does not restart it, so a session in use is not cut.
 - The package never enables it and never restarts it. An upgrade may be run
@@ -157,7 +157,7 @@ on every road, port already taken on the server, probe got no banner. The
   egress configuration, both root-only. Every ssh it starts runs as the
   system account `shunt-ra` (no shell, home `/var/lib/shunt-ra`, 0700),
   created by `postinst`. Its ed25519 key is generated **on the gateway**, by the page's
-  "Создать ключ" button; the private half never leaves the box and never
+  "Create key" button; the private half never leaves the box and never
   goes back to the page. The page shows the public half as a ready
   `authorized_keys` line.
 - The server's host key must be pasted on the page (one `known_hosts`

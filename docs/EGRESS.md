@@ -27,9 +27,9 @@ Since 2.34.0~beta8 every egress except AdGuard and the keys comes from the
 installed drivers (`/opt/shunt/drivers/*/driver.json`), not from a list in
 the code. A driver installed later joins the end of the order, switched off.
 It gets its address slot (`config/egress-slots.json`) when it is first
-switched on, and its card on **VPN серверы** is drawn from its `inputs`: files
-and secrets under **Доступ** (written root-only to `config/egress/<id>/`,
-never sent back to the page), plain inputs under **Параметры** (kept in
+switched on, and its card on **VPN servers** is drawn from its `inputs`: files
+and secrets under **Access** (written root-only to `config/egress/<id>/`,
+never sent back to the page), plain inputs under **Settings** (kept in
 `settings.json` under `egresses.<id>.params`). It can be switched on once
 every required file is in place. AmneziaWG, TrustTunnel, FPTN and WARP keep
 the forms made for them. FPTN's bypass method, which none of them covers, is
@@ -53,14 +53,14 @@ needs nothing but an account.
   takes the house back as soon as it answers again.
 - When no egress answers, the house routes direct and gets its profile back
   once one does. Direct is the last rung, not an error state.
-- A profile rule can name an egress: `sony.com → через AmneziaWG`. Such a rule
+- A profile rule can name an egress: `sony.com → through AmneziaWG`. Such a rule
   rides that egress while it answers and falls back to the house's egress
   when it does not.
 
 The order, a switch for every egress and the failover switch are on
-**Выходы → Активный выход**. The egresses themselves are cards on
-**Выходы → VPN серверы**: access (account, token or configuration, with
-"restore previous"), the settings of that kind, and **Проверить**, which
+**Egress → Active egress**. The egresses themselves are cards on
+**Egress → VPN servers**: access (account, token or configuration, with
+"restore previous"), the settings of that kind, and **Check**, which
 measures one egress through its own port, so a reserve can be measured while
 another carries the house. The last tunnel cannot be switched off.
 
@@ -96,7 +96,7 @@ Miami. Neither server is configured by Shunt. Shunt only runs the clients and
 takes the configurations the cascade server issues.
 
 **Configurations.** They are uploaded on the egress's card on
-**Выходы → VPN серверы**, pasted or from a file, and checked first: a config the client would refuse never
+**Egress → VPN servers**, pasted or from a file, and checked first: a config the client would refuse never
 replaces a working one. They are stored root-only in
 `/opt/shunt/config/egress/<name>/`, with the previous one kept beside it
 (`awg.conf.prev`), and the content never comes back to the page, because it
@@ -156,7 +156,7 @@ The version names the TrustTunnel client and `awg`, not amneziawg-go.
 
 ## Keys
 
-A Shadowsocks, VLESS, VMess or Trojan key pasted on **Выходы → VPN серверы**
+A Shadowsocks, VLESS, VMess or Trojan key pasted on **Egress → VPN servers**
 becomes an egress like any other, with a place in the order and a switch.
 xray itself is the client, so there is nothing to install: each key gets a
 SOCKS port on loopback, from 11001 up, that leads to that key alone. A new key
@@ -303,7 +303,7 @@ Three things the package does on FPTN's behalf:
 
 A driver that is not in the package can be installed from the signed
 component manifest (`components/manifest.json`, read from GitHub) on the VPN
-servers page, under "Дополнительные драйверы", or from a shell:
+servers page, under "Additional drivers", or from a shell:
 
     sudo /opt/shunt/scripts/driver_store.py fetch
     sudo /opt/shunt/scripts/driver_store.py list

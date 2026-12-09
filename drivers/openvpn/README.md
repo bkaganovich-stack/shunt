@@ -30,11 +30,11 @@ the server pushes. The runner brings `ovpn0` up, applies the MTU if one is
 set, and points the namespace's default route at it. The bridge exposes it on
 the driver's slot (`192.168.244.<4n+2>:<1090+n>`), as for any driver.
 
-What the user supplies, on **VPN серверы**:
+What the user supplies, on **VPN servers**:
 
-- **Файл конфигурации (.ovpn)** — required, kept root-only in
+- **Configuration file (.ovpn)** — required, kept root-only in
   `/opt/shunt/config/egress/openvpn/ovpn`;
-- **Логин** and **Пароль** — only if the server asks for them
+- **Username** and **Password** — only if the server asks for them
   (`auth-user-pass`). They are written to a file that only the client's user
   can read, for the client's lifetime. A login on the page replaces an inline
   `<auth-user-pass>` in the file;

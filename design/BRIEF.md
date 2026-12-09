@@ -1,119 +1,122 @@
-# Бриф на редизайн веб-интерфейса Shunt
+# Brief for a redesign of the Shunt web interface
 
-> **Закрыт.** Решение принято и реализовано в 2.20.0: оболочка с шестью
-> разделами поверх существующих страниц, без сборки — `src/web/static/ui.css`,
-> `ui.js`, `ui-model.js`. Бриф оставлен как запись условий, при которых
-> выбирали: ограничения и цифры в нём по-прежнему действуют для любой
-> следующей правки интерфейса.
+> **Closed.** The decision was made and implemented in 2.20.0: a six-section
+> shell over the existing pages, no build step — `src/web/static/ui.css`,
+> `ui.js`, `ui-model.js`. The brief is kept as a record of the conditions under
+> which the choice was made: its constraints and numbers still apply to any
+> later change to the interface.
 
-Этот файл существует, чтобы предложить альтернативу можно было, не читая
-5200 строк `src/web/static/index.html`. Здесь всё, что ограничивает решение,
-и всё, что уже измерено.
+This file exists so that an alternative can be proposed without reading the
+5200 lines of `src/web/static/index.html`. Everything that constrains the
+solution, and everything already measured, is here.
 
-## Что такое Shunt
+## What Shunt is
 
-Домашний шлюз прозрачного разделения трафика на мини-ПК. Стоит между
-провайдером и домашней сетью, перехватывает соединения в netfilter (TPROXY),
-и по спискам решает про каждое: выпустить напрямую или увести в туннель.
-Российское и незаблокированное — напрямую, заблокированное с любой стороны —
-через AdGuard VPN (резерв — FPTN). Управляется веб-интерфейсом на порту 80.
+A home gateway on a mini PC that splits traffic transparently. It sits between
+the ISP and the home network, intercepts connections in netfilter (TPROXY),
+and decides for each one from lists: let it out directly or send it into the
+tunnel. Russian and unblocked destinations go direct; anything blocked, from
+either side, goes through AdGuard VPN (fallback: FPTN). It is managed through a
+web interface on port 80.
 
-Ключевое для дизайна: **шлюз знает, куда уходит каждый пакет и почему.**
-Ни один домашний роутер этого не знает. Сейчас интерфейс это нигде не рисует.
+The key point for the design: **the gateway knows where every packet goes and
+why.** No home router knows that. Right now the interface draws it nowhere.
 
-## Жёсткие ограничения
+## Hard constraints
 
-1. **Никакой сборки.** Интерфейс — статика, которую `dpkg` кладёт на место.
-   Ни npm, ни бандлера, ни шага сборки. Можно разделить на несколько файлов,
-   можно Web Components, нельзя — фреймворк со сборкой.
-2. **Две темы.** Тёмная (основная) и светлая, обе уже есть в токенах.
-3. **Локализация ключуется русским исходником.** `static/locales/en.json`,
-   767 строк вида `"русский текст": "english text"`. Меняешь русский —
-   меняешь ключ.
-4. **Целевое железо — Intel Celeron N3350, 4 ГБ.** Интерфейс открывают
-   с телефона и с ноутбука.
-5. **65 эндпоинтов API уже есть** и переписывать их не нужно.
+1. **No build step.** The interface is static files that `dpkg` puts in place.
+   No npm, no bundler, no build step. It can be split into several files, Web
+   Components are fine; a framework that needs a build is not.
+2. **Two themes.** Dark (the main one) and light; both are already in the
+   tokens.
+3. **Localisation is keyed by the Russian source.** `static/locales/en.json`,
+   767 lines of the form `"Russian text": "English text"`. Changing the Russian
+   changes the key.
+4. **Target hardware: Intel Celeron N3350, 4 GB.** The interface is opened from
+   a phone and from a laptop.
+5. **The 65 API endpoints already exist** and do not need rewriting.
 
-## Токены (из `index.html`, не выдумывать новые)
+## Tokens (from `index.html`; do not invent new ones)
 
 ```
-тёмная:  bg #0f1117  bg2 #1a1d27  bg3 #232637  border #2d3148
+dark:    bg #0f1117  bg2 #1a1d27  bg3 #232637  border #2d3148
          text #e2e8f0  muted #64748b  accent #6c8ef5  accent2 #4f6de0
          green #34d399  red #f87171  yellow #fbbf24  orange #fb923c
-светлая: bg #f4f2ee  bg2 #fbfaf9  bg3 #eceae5  border #d7d3cc
+light:   bg #f4f2ee  bg2 #fbfaf9  bg3 #eceae5  border #d7d3cc
          text #1c1e21  muted #6a7078  accent #1a8a50  accent2 #2fc476
-радиус 10px · шрифт -apple-system/Segoe UI · базовый кегль 14px
-карточка: bg2, рамка border, радиус 10, padding 20, отступ снизу 16
+radius 10px · font -apple-system/Segoe UI · base size 14px
+card: bg2, border colour border, radius 10, padding 20, bottom margin 16
 ```
 
-## Что есть сейчас, в цифрах
+## What exists now, in numbers
 
 | | |
 |---|---|
-| `index.html` | 5239 строк, 246 КБ, один файл |
-| из них | 492 строки CSS, 1369 разметки, 3378 JS (211 функций) |
-| страниц (вкладок) | 21 |
-| карточек | 61 |
-| обращений к API | 65 |
-| внешних зависимостей | 2 (лежат в `static/vendor/`) |
+| `index.html` | 5239 lines, 246 KB, one file |
+| of which | 492 lines of CSS, 1369 of markup, 3378 of JS (211 functions) |
+| pages (tabs) | 21 |
+| cards | 61 |
+| API calls | 65 |
+| external dependencies | 2 (in `static/vendor/`) |
 
-Переделывать надо **CSS и разметку (~1860 строк)**. Слой данных переживает
-редизайн целиком.
+What needs redoing is **the CSS and markup (~1860 lines)**. The data layer
+survives the redesign whole.
 
-## Что не так
+## What is wrong
 
-1. **Интерфейс один и просто ужимается.** Все четыре медиазапроса —
-   `max-width`. Раскладки для широкого экрана нет вовсе: 61 карточка идёт
-   одним столбцом и на телефоне, и на ноутбуке.
-2. **21 вкладка** — это не богатство функций, а отсутствие решения о том,
-   что с чем рядом.
-3. **Ни одной картинки.** Всё — подписи и числа. То, что шлюз знает лучше
-   всех (куда и почему уходит трафик), не нарисовано нигде.
+1. **There is one layout, and it just shrinks.** All four media queries are
+   `max-width`. There is no wide-screen layout at all: 61 cards run in a single
+   column on a phone and on a laptop alike.
+2. **21 tabs** are not a wealth of features but the absence of a decision
+   about what belongs next to what.
+3. **Not a single picture.** Everything is labels and numbers. What the gateway
+   knows better than anyone (where traffic goes and why) is drawn nowhere.
 
-## Ориентир и антиориентир
+## Reference and anti-reference
 
-Референс — веб-интерфейс ASUS RT-AX88U: **графика архаична, а логика верна**.
-Что там работает: карта сети отвечает на «что с чем соединено» одной
-картинкой с живыми значениями на узлах; монитор QoS показывает одни данные
-на двух высотах (две стрелки — форма, таблица под ними — детали);
-AiProtection — чеклист с вердиктом на строке. Общее: сначала картинка
-состояния, потом цифры, правится там же, где показано.
+The reference is the ASUS RT-AX88U web interface: **the graphics are archaic,
+but the logic is right.** What works there: the network map answers "what is
+connected to what" with one picture carrying live values on its nodes; the QoS
+monitor shows the same data at two levels (two arrows for the shape, a table
+under them for the details); AiProtection is a checklist with a verdict on each
+row. What they share: first a picture of the state, then the numbers, and
+editing happens where the thing is shown.
 
-Задача — сделать лучше этого, а не похоже на это.
+The task is to do better than that, not to look like it.
 
-## Настоящие данные (брать их, не выдумывать)
-
-```
-профиль: только заблокированное · выход: AdGuard, United States · FPTN в резерве
-соединений за сутки: 178 057 — напрямую 124 945 (70%), туннель 53 112 (30%)
-ручных правил: 24 напрямую + 1 в туннель (domain:anthropic.com)
-найдено проверкой: 53 записи, в туннеле 0 (ждут второго подтверждения)
-списки: ru-blocked 74 739 доменов, 88 591 адрес; ru-available-only-inside 167
-WAN 100.113.192.178/19 (CGNAT провайдера) · LAN 192.168.100.1/24
-без перерыва: 3 дня 22 часа
-```
-
-## Что предложить
-
-Три экрана, чтобы предложения можно было сравнить между собой:
-
-1. **Обзор**, десктоп (1440×900).
-2. **Тот же обзор** на телефоне (390×844) — своя раскладка, а не ужатый десктоп.
-3. **Маршрутизация**, десктоп: профиль, списки, ручные правила, найденное
-   проверкой.
-
-Плюс одно предложение по группировке: как свести 21 вкладку к 5–7 разделам.
-
-## Где смотреть
+## Real data (use it, do not invent)
 
 ```
-src/web/static/index.html          весь интерфейс
-src/web/static/locales/en.json     перевод, ключ — русский текст
-src/web/main.py                    API: искать @app.get/@app.post
-src/web/static/ui.css              оболочка, раскладки, точки перелома
-src/web/static/ui.js               навигация и отрисовка обзора
-src/web/static/ui-model.js         шесть разделов поверх старых страниц
-docs/BACKLOG.md                    что ещё предстоит
+profile: blocked sites only · egress: AdGuard, United States · FPTN as fallback
+connections per day: 178 057 — direct 124 945 (70%), tunnel 53 112 (30%)
+manual rules: 24 direct + 1 to the tunnel (domain:anthropic.com)
+found by probing: 53 entries, 0 in the tunnel (awaiting a second confirmation)
+lists: ru-blocked 74 739 domains, 88 591 addresses; ru-available-only-inside 167
+WAN 100.113.192.178/19 (the ISP's CGNAT) · LAN 192.168.100.1/24
+uptime: 3 days 22 hours
 ```
 
-Репозиторий открыт: https://github.com/bkaganovich-stack/shunt
+## What to propose
+
+Three screens, so that proposals can be compared with each other:
+
+1. **Overview**, desktop (1440×900).
+2. **The same overview** on a phone (390×844) — its own layout, not a shrunken
+   desktop.
+3. **Routing**, desktop: profile, lists, manual rules, what probing found.
+
+Plus one proposal for grouping: how to bring 21 tabs down to 5–7 sections.
+
+## Where to look
+
+```
+src/web/static/index.html          the whole interface
+src/web/static/locales/en.json     translation, keyed by the Russian text
+src/web/main.py                    API: search for @app.get/@app.post
+src/web/static/ui.css              shell, layouts, breakpoints
+src/web/static/ui.js               navigation and drawing the overview
+src/web/static/ui-model.js         six sections over the old pages
+docs/BACKLOG.md                    what is still to do
+```
+
+The repository is public: https://github.com/bkaganovich-stack/shunt

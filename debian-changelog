@@ -9,7 +9,7 @@ shunt (2.34.0~beta10) unstable; urgency=low
     and the download matches. The archive must be flat regular files under
     <id>/ and pass the runner's checks before it replaces anything. Drivers
     shipped in the package, or placed by hand, are never touched.
-  * VPN servers page: "Дополнительные драйверы" lists what the manifest
+  * VPN servers page: "Additional drivers" lists what the manifest
     offers, with install, update and remove. A new driver arrives switched
     off; an update restarts it only if it was running.
   * driver_store.py on the gateway (fetch, list, install, remove) and
@@ -159,8 +159,8 @@ shunt (2.33.6) stable; urgency=medium
   * The health monitor checks the egress that actually carries the house.
     The diagnosis ladder probed AdGuard on 127.0.0.1:1081 whatever was
     active; on 2026-12-07 AmneziaWG carried the house, the cascade's
-    Riga -> US hop stalled for three minutes, and the overview said "всё в
-    порядке" throughout. The last rung now names the active egress, and a
+    Riga -> US hop stalled for three minutes, and the overview said "all is
+    well" throughout. The last rung now names the active egress, and a
     cascade that is dead beyond a live AmneziaWG handshake is reported as
     the cascade server's fault, not the gateway's. The start and end of a
     break, with its length, go to health.log.
@@ -211,7 +211,7 @@ shunt (2.33.2) stable; urgency=medium
 
   * Remote access can dial the server at a different address per road:
     remote_access.hosts, e.g. {"amnezia": "10.8.0.1"}, set from the
-    collapsed "Другой адрес сервера для отдельных путей" block on the card.
+    collapsed "Another server address for particular paths" block on the card.
     With the cascade's Riga entry as the server, its public address is the
     amnezia and trusttunnel tunnels' own endpoint, which the fail-closed
     rule rejects inside those namespaces, so remote access could only come
@@ -244,7 +244,7 @@ shunt (2.33.1) stable; urgency=medium
 shunt (2.33.0) stable; urgency=medium
 
   * Remote access to the gateway's own sshd, off unless switched on under
-    Система -> Настройки. On 2026-11-27 the owner was away, the house lost
+    System -> Settings. On 2026-11-27 the owner was away, the house lost
     direct access, and nothing could reach the gateway: the WAN is behind
     CGNAT and the one address the cascade sees lives in AmneziaWG's
     fail-closed namespace, which serves nothing. Now the gateway can keep
@@ -253,7 +253,7 @@ shunt (2.33.0) stable; urgency=medium
     "ssh -J <server> -p 2222 127.0.0.1". The ssh tries each enabled egress
     in the house's order through its SOCKS port, then the house's own path.
     The namespaces and the firewall are not touched.
-  * The status line says "Работает" only after an end-to-end check: the
+  * The status line says "Working" only after an end-to-end check: the
     gateway's own sshd banner read back through the server's end of the
     forward. Failures name their cause (server key mismatch, key refused,
     port taken, server unreachable on every road).
@@ -296,12 +296,12 @@ shunt (2.32.12) stable; urgency=medium
     logged as "attempt 3 of 3". None helped; it came back on its own.
   * A failed check no longer reads as a passed one. The internet, DNS and
     tunnel rungs carried their success text either way, so the outage was
-    summarised as "Туннель несёт трафик — туннель отвечает" in the log and
-    on the overview. They now say "TCP наружу не проходит", "резолвер не
-    отвечает" and "туннель не отвечает".
+    summarised as "The tunnel carries traffic — the tunnel answers" in the
+    log and on the overview. They now say "TCP does not get out", "the
+    resolver does not answer" and "the tunnel does not answer".
   * When AdGuard is not the egress carrying the house, its outage is
     reported as a reserve that does not answer, naming the egress the house
-    is on, instead of "Туннель не поднимается".
+    is on, instead of "The tunnel does not come up".
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 18 Nov 2026 15:00:00 +0300
 
@@ -309,11 +309,11 @@ shunt (2.32.11) stable; urgency=medium
 
   * No more "DHCP lease band changed: unknown -> short" after networkd
     restarts. With no lease file the lease band reads as the word
-    "неизвестно", which the October guard against blank readings took for
+    "unknown", which the October guard against blank readings took for
     a value; it was also kept as the last known value. On 2026-11-13 an
     unattended libc upgrade restarted networkd and the notice appeared
-    while the provider's lease (10 minutes) had not changed. "неизвестно"
-    and "нет адреса" now count as no reading, both for announcing a change
+    while the provider's lease (10 minutes) had not changed. "unknown"
+    and "no address" now count as no reading, both for announcing a change
     and for remembering the last value.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Fri, 13 Nov 2026 12:00:00 +0300
@@ -401,20 +401,20 @@ shunt (2.32.7) stable; urgency=medium
 
 shunt (2.32.6) stable; urgency=medium
 
-  * "Обнаружены замечания к работе сети" no longer lights up for nothing.
+  * "Network issues detected" no longer lights up for nothing.
     In the seconds before a DHCP lease arrives -- every boot, every restart
     of networkd -- the provider's server, gateway and prefix read as
-    nothing, and the next reading was announced as a change: "DHCP-сервер
-    изменился: — → 100.116.0.1", nine times in a week, the server never
+    nothing, and the next reading was announced as a change: "DHCP server
+    changed: — → 100.116.0.1", nine times in a week, the server never
     having moved. A value now changes only when it was known before and is
     known now; the monitor keeps the last known value across a blank, so a
     real change made across one is still reported.
   * A blank fingerprint is no longer remembered as a new provider. Nine
     such blanks had pushed the real provider out of the ten-entry history,
     so after the power cut of 2026-10-22 the same provider was announced as
-    "Похоже, сменился провайдер". Blanks already stored are dropped.
-  * The concerns and their "Принято" button moved to Диагностика → Сетевой
-    тракт, where the overview's notice points. They had stayed on the
+    "The provider appears to have changed". Blanks already stored are dropped.
+  * The concerns and their "Acknowledged" button moved to Diagnostics ->
+    Network path, where the overview's notice points. They had stayed on the
     profile page through the redesign, and the link led to a page that did
     not show them.
 
@@ -461,10 +461,10 @@ shunt (2.32.4) stable; urgency=medium
 
 shunt (2.32.3) stable; urgency=medium
 
-  * The quick check behind "работает" / "не отвечает" on the egress pages
+  * The quick check behind "working" / "not answering" on the egress pages
     allows 6 s instead of 3 for an egress that rides another one. WARP goes
     through AmneziaWG and two SOCKS hops and answers in 1.4-2.4 s, sometimes
-    more; its card read "не отвечает" while it carried Google for the house.
+    more; its card read "not answering" while it carried Google for the house.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 21 Oct 2026 01:21:01 +0300
 
@@ -507,7 +507,7 @@ shunt (2.32.0) stable; urgency=medium
   * The service checks (Claude, ChatGPT, OpenAI API, Gemini) go through the
     egress a profile rule pins each site to, not always the house's, and a
     refusal names that egress.
-  * "Трафик выхода" on the diagnostics page counts the egress carrying the
+  * "Egress traffic" on the diagnostics page counts the egress carrying the
     house: AdGuard's SOCKS port as before, the veth of AmneziaWG, WARP,
     TrustTunnel or FPTN otherwise. It said "not a byte" for as long as the
     house rode the cascade.
@@ -544,15 +544,15 @@ shunt (2.30.0) stable; urgency=medium
     only when no egress was switched on, with its own "active" server, its
     own switch and its own failover loop that judged a server by a TCP
     connect to its port. Each key is now an egress like AdGuard or the
-    cascade: a card on "VPN серверы" (check through the key, server, replace
-    or restore the key, name, delete) and a row on "Активный выход" with its
+    cascade: a card on "VPN servers" (check through the key, server, replace
+    or restore the key, name, delete) and a row on "Active egress" with its
     place in the order and its switch. Rules can be pinned to a key.
   * xray is a key's client, so each key gets a SOCKS port on loopback
     (11001 and up) that leads to that key alone. Probes, the watchdog and
     pinned rules reach a key the way they reach every other egress, and a
     reserve key can be measured before it is relied on. Probes through these
     ports stay out of the connection log.
-  * "Добавить подключение" on "VPN серверы": the type follows the pasted
+  * "Add connection" on "VPN servers": the type follows the pasted
     key, a Shadowsocks client file becomes an ss:// key. A new key is added
     switched on, last in the order. The key never goes back to the page.
   * Deleting a key moves the profile rules pinned to it to the tunnel and
@@ -568,14 +568,14 @@ shunt (2.30.0) stable; urgency=medium
 
 shunt (2.29.0) stable; urgency=medium
 
-  * The egress pages are split by question. "VPN серверы" holds the
+  * The egress pages are split by question. "VPN servers" holds the
     connections themselves -- AdGuard VPN, AmneziaWG, TrustTunnel and FPTN as
     cards of one anatomy: a check through the egress (exit address, network,
     response, speed, AmneziaWG's last handshake), access (account, token or
     configuration, with "restore previous"), and the settings of that kind:
     AdGuard's location, protocol and post-quantum handshake; the FPTN server;
-    AmneziaWG's MTU and I1; TrustTunnel's protocol and anti-DPI. "Активный
-    выход" holds only the order, a switch for every egress and the failover
+    AmneziaWG's MTU and I1; TrustTunnel's protocol and anti-DPI. "Active
+    egress" holds only the order, a switch for every egress and the failover
     switch, with the number of profile rules pinned to each egress.
   * Hand-set parameters (MTU, I1, protocol, anti-DPI) live apart from the
     configuration the cascade server issues and are laid over it at every
@@ -615,14 +615,14 @@ shunt (2.28.0) stable; urgency=medium
 
 shunt (2.27.0) stable; urgency=medium
 
-  * A card on the egress page, "Выходы и порядок резервирования": every
+  * A card on the egress page, "Egresses and failover order": every
     egress in the order the fallback walks, with what it is (primary,
     reserve, off, no configuration), whether it answers, and whether the
     house's traffic is going through it right now. Arrows and "make
     primary" reorder the ladder; a live egress moved to the top takes the
     house at once. The cascade egresses get their switch here; AdGuard and
     FPTN keep theirs in the blocks below.
-  * "Проверить" measures one egress through its own port, so a reserve can
+  * "Check" measures one egress through its own port, so a reserve can
     be measured while another carries the house: the address the world
     sees, whose network and country it is, time to first byte, a 5 MB
     download, and for AmneziaWG how long ago the last handshake was.
@@ -631,7 +631,7 @@ shunt (2.27.0) stable; urgency=medium
     would refuse never replaces a working one -- written root-only with the
     previous one kept beside it, and the egress reconnects. The content
     never comes back to the page: it holds a private key or a password.
-  * "Активный выход сейчас" names whichever egress carries the house, not
+  * "Current egress" names whichever egress carries the house, not
     only AdGuard.
 
  -- Boris Kaganovich <bkaganovich@gmail.com>  Mon, 12 Oct 2026 18:30:00 +0300

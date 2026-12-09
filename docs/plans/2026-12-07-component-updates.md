@@ -162,7 +162,7 @@ of a component is one of:
 Errors are per component: one unreachable repository does not blank the table.
 
 **UI.** The existing update card gains a table: component, installed, vetted,
-upstream, a link to the release notes, and the state. The xray "Обновить"
+upstream, a link to the release notes, and the state. The xray "Update"
 button is removed in this stage. Its replacement comes in stage 2, so for one
 release xray is updated the way the rest are today.
 
@@ -230,7 +230,7 @@ names its stage.
   house's transparent traffic does not pass through sing-box, so without this
   probe a sing-box that fails to start would pass every other one.
 
-**Manual rollback.** "Вернуть предыдущую версию" in the UI runs step 1 (the
+**Manual rollback.** "Restore the previous version" in the UI runs step 1 (the
 shared lock and the maintenance flag, so it can never run alongside an update
 or a self-update, nor have its restarts fought by the monitors), skips steps
 2-4 (nothing is downloaded, and the target is older by design), then runs
