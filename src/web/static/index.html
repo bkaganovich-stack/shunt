@@ -4955,6 +4955,7 @@ function drvAccess(e) {
       <div class="conn-block-title">Доступ</div>
       ${rows}
       <p class="conn-hint">Хранится на шлюзе, доступно только root; на страницу не возвращается. Прежнее значение сохраняется рядом.</p>
+      ${ins.some(i => i.set) ? `<div class="btn-row"><button class="btn btn-danger btn-sm" onclick="drvForget('${id}')">Удалить сохранённое</button></div>` : ''}
       ${d.signed ? `<p class="conn-hint">${escHtml(t('Драйвер установлен из подписанного списка, версия'))} ${escHtml(d.signed.version || '')}</p>` : ''}
     </div>`;
 }
@@ -5068,6 +5069,18 @@ async function drvSaveInput(id, key) {
   _conn.editing[ed] = false;
   toast(t(d.restarted ? 'Сохранено, выход переподключается' : 'Сохранено'));
   setTimeout(loadConnections, d.restarted ? 7000 : 300);
+}
+
+async function drvForget(id) {
+  const e = egRow(id) || {};
+  if (e.active) { toast(t('Через этот выход сейчас идёт трафик дома — сначала переключите дом на другой выход'), false); return; }
+  if (!confirm(t('Удалить всё, что загружено для «' + (e.label || id) + '», вместе с предыдущей версией? Выход выключится. Вернуть можно, только загрузив заново.'))) return;
+  const r = await api('DELETE', '/api/egresses/' + id + '/inputs');
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { toast(d.detail || t('Не удалось'), false); return; }
+  Object.keys(_conn.editing).forEach(k => { if (k.startsWith(id + '--')) _conn.editing[k] = false; });
+  toast(t('Удалено'));
+  loadConnections();
 }
 
 function connParams(e) {

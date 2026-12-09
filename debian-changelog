@@ -1,3 +1,42 @@
+shunt (2.35.0) stable; urgency=medium
+
+  * A driver's uploads can be deleted: the access block of a driver egress
+    (OpenVPN, or any driver whose form comes from its manifest) has "Delete
+    saved data", which removes every stored input and the previous version
+    beside it, switching the egress off first. Refused while the egress, or
+    one riding on it, carries the house, and for the last egress switched on.
+  * WARP no longer shows as "not answering" while it works: the page's quick
+    check asks cp.cloudflare.com and Google at once, because Cloudflare
+    answers traffic from its own WARP with a bot challenge. A WARP moved to
+    the top of the list now takes over at once.
+  * tools/channel.sh shows a switched-off egress as "off", not "down".
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 09 Dec 2026 17:06:21 +0300
+
+shunt (2.35.0~beta2) unstable; urgency=low
+
+  * WARP no longer shows as "not answering". The page's quick check asked
+    only cp.cloudflare.com, and Cloudflare answers traffic from its own
+    WARP there with a 403 bot challenge, so WARP's card said it was dead
+    while it carried Google. The check now asks cp.cloudflare.com and
+    Google's generate_204 at once, names resolved through the egress, and
+    counts the egress alive if either answers. The same check decides
+    whether a new primary takes over at once, so a WARP moved to the top
+    now does.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 09 Dec 2026 16:35:12 +0300
+
+shunt (2.35.0~beta1) unstable; urgency=low
+
+  * A driver's uploads can be deleted. The access block of a driver egress
+    (OpenVPN, or any driver with its own manifest form) gets "Delete saved
+    data": every stored input and the previous version beside it are
+    removed, and the egress is switched off first. Refused while the egress
+    carries the house, or when it is the last one switched on. Until now an
+    uploaded .ovpn could only be replaced, never removed.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 09 Dec 2026 16:13:25 +0300
+
 shunt (2.34.0) stable; urgency=medium
 
   * Egress drivers. Every egress client (TrustTunnel, AmneziaWG, WARP, FPTN)

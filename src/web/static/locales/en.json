@@ -1260,7 +1260,13 @@
     "Проверен": "Vetted",
     "У разработчиков": "Upstream",
     "Версия попадает в столбец «Проверен» после того, как её проверил сопровождающий Shunt. Установка из интерфейса появится в следующей версии; до тех пор компоненты обновляются, как раньше.": "A version reaches the Vetted column once the Shunt maintainer has checked it. Installing from the interface comes in the next version; until then components are updated as before.",
-    "Обновление xray отсюда отключено: оно вернётся с проверкой и откатом": "Updating xray from here is disabled: it returns with verification and rollback"
+    "Обновление xray отсюда отключено: оно вернётся с проверкой и откатом": "Updating xray from here is disabled: it returns with verification and rollback",
+    "Удалить сохранённое": "Delete saved data",
+    "Удалено": "Deleted",
+    "Через этот выход сейчас идёт трафик дома — сначала переключите дом на другой выход": "The house's traffic is going through this egress — switch the house to another egress first",
+    "Это последний включённый выход: без него весь трафик пошёл бы напрямую": "This is the last egress switched on: without it all traffic would go direct",
+    "У этого выхода нет сохранённых данных": "This egress has no saved data",
+    "Токен FPTN заменяется на его карточке": "The FPTN token is replaced on its own card"
   },
   "patterns": [
     [
