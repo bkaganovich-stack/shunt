@@ -1,3 +1,16 @@
+shunt (2.35.0~beta2) unstable; urgency=low
+
+  * WARP no longer shows as "not answering". The page's quick check asked
+    only cp.cloudflare.com, and Cloudflare answers traffic from its own
+    WARP there with a 403 bot challenge, so WARP's card said it was dead
+    while it carried Google. The check now asks cp.cloudflare.com and
+    Google's generate_204 at once, names resolved through the egress, and
+    counts the egress alive if either answers. The same check decides
+    whether a new primary takes over at once, so a WARP moved to the top
+    now does.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 09 Dec 2026 16:35:12 +0300
+
 shunt (2.35.0~beta1) unstable; urgency=low
 
   * A driver's uploads can be deleted. The access block of a driver egress
