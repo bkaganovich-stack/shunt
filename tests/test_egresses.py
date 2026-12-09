@@ -118,3 +118,15 @@ class TestWarp:
     def test_its_address_is_a_port_on_the_amnezia_bridge(self):
         assert eg.socks({}, "warp") == ("192.168.244.6", 1086)
         assert "unit" not in eg.CATALOG["warp"]        # toggling it never stops AmneziaWG
+
+
+def test_keepalive_comes_from_the_driver_manifest(monkeypatch):
+    import egresses
+    monkeypatch.setattr(egresses, "drivers", lambda: {
+        "trusttunnel": {"health": {"extra": None, "keepalive": 240}},
+        "amnezia": {"health": {"extra": ["x"]}},
+        "fptn": {}})
+    assert egresses.keepalive("trusttunnel") == 240
+    assert egresses.keepalive("amnezia") is None
+    assert egresses.keepalive("fptn") is None
+    assert egresses.keepalive("adguard") is None

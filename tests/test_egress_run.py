@@ -170,6 +170,26 @@ class TestManifest:
         m["client"] = TT["client"]
         assert any("no client of its own" in e for e in er.validate(m))
 
+    def test_a_keepalive_is_seconds_between_one_and_sixty_minutes(self):
+        # TrustTunnel's client sends nothing while idle, and an idle connection
+        # to Riga is forgotten on the way after 15-25 minutes (2026-12-09).
+        m = copy.deepcopy(OPENVPN)
+        m["health"] = {"extra": None, "keepalive": 240}
+        assert er.validate(m) == []
+        for bad in (0, 59, 3601, "240", 240.0, True):
+            m["health"]["keepalive"] = bad
+            assert any("health.keepalive" in e for e in er.validate(m)), bad
+
+    def test_a_port_driver_has_no_keepalive(self):
+        # A port rides its host's connection; the host keeps it alive.
+        m = copy.deepcopy(WARP)
+        m["health"] = {"keepalive": 240}
+        assert any("health.keepalive" in e for e in er.validate(m))
+
+    def test_trusttunnel_keeps_its_connection_alive(self):
+        m = er.load("trusttunnel", ROOT / "drivers")
+        assert m["health"]["keepalive"] == 240
+
     def test_input_keys_are_unique_and_not_reserved(self):
         m = copy.deepcopy(OPENVPN)
         m["inputs"].append({"key": "user", "type": "text", "label": "x"})
@@ -628,17 +648,25 @@ class TestTrustTunnelDriver:
 
 @pytest.mark.skipif(shutil.which("python3") is None, reason="needs python3")
 class TestTrustTunnelAdapter:
-    def run(self, tmp_path, wizard_rc=0, inputs=None):
+    def run(self, tmp_path, wizard_rc=0, inputs=None, builtin=False):
         from test_egress_config import WIZARD
         bin_ = tmp_path / "bin"
         bin_.mkdir()
-        wiz = bin_ / "setup_wizard"
         # The real wizard writes its --settings file; this one copies a fixture
-        # whose endpoint is already an address, so no lookup is made.
+        # whose endpoint is already an address, so no lookup is made. Before
+        # 1.3.0 it was setup_wizard; since, `trusttunnel_client --setup-wizard`,
+        # which shifts the options by one.
         fixture = tmp_path / "wizard-out.toml"
         fixture.write_text(re.sub(r'(?m)^addresses\s*=.*$', 'addresses = ["203.0.113.9:443"]', WIZARD))
-        wiz.write_text('#!/bin/sh\n[ "$4" = "$(dirname "$0")/../cred/endpoint" ] || exit 3\n'
-                       'cp "%s" "$6"\nexit %d\n' % (fixture, wizard_rc))
+        if builtin:
+            wiz = bin_ / "trusttunnel_client"
+            wiz.write_text('#!/bin/sh\n[ "$1" = --setup-wizard ] || exit 4\nshift\n'
+                           '[ "$4" = "$(dirname "$0")/../cred/endpoint" ] || exit 3\n'
+                           'cp "%s" "$6"\nexit %d\n' % (fixture, wizard_rc))
+        else:
+            wiz = bin_ / "setup_wizard"
+            wiz.write_text('#!/bin/sh\n[ "$4" = "$(dirname "$0")/../cred/endpoint" ] || exit 3\n'
+                           'cp "%s" "$6"\nexit %d\n' % (fixture, wizard_rc))
         wiz.chmod(0o755)
         (tmp_path / "cred").mkdir()
         (tmp_path / "cred" / "endpoint").write_text("export")
@@ -661,6 +689,17 @@ class TestTrustTunnelAdapter:
         assert "anti_dpi = true" in client
         assert not (run / "wizard.toml").exists()
         assert oct((run / "client.toml").stat().st_mode & 0o777) == "0o600"
+
+    def test_the_wizard_built_into_the_client_since_1_3(self, tmp_path):
+        p, run = self.run(tmp_path, inputs={"protocol": "http3"}, builtin=True)
+        assert p.returncode == 0, p.stderr
+        assert p.stdout.strip() == "ENDPOINTS=203.0.113.9"
+        assert 'upstream_protocol = "http3"' in (run / "client.toml").read_text()
+
+    def test_builtin_wizard_failure_is_reported_too(self, tmp_path):
+        p, run = self.run(tmp_path, wizard_rc=1, builtin=True)
+        assert p.returncode == 1 and "setup_wizard" in p.stderr and "Traceback" not in p.stderr
+        assert not (run / "client.toml").exists()
 
     def test_wizard_failure_is_one_line_and_exit_1(self, tmp_path):
         p, run = self.run(tmp_path, wizard_rc=1)

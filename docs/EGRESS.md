@@ -127,6 +127,18 @@ AmneziaWG has had no handshake for three minutes while the house reaches the
 internet, it drops AmneziaWG's flows, and if three more minutes change
 nothing, it restarts the egress, at most once per fifteen minutes.
 
+**Keepalive.** The TrustTunnel client sends nothing while idle: it has no
+keepalive for HTTP/2 or TCP, and its health check runs only when traffic
+flows. An idle connection to Riga is forgotten on the way, most likely by the
+provider's CGNAT, after 15 to 25 minutes, although the gateway and Riga would
+both keep it for days. The first request after that hung until a health check
+timed out, and the client reconnected, every 10 to 30 minutes of idle. HTTP/2
+and HTTP/3 behaved the same. So the driver asks for a keepalive
+(`health.keepalive: 240` in `driver.json`): while the egress is switched on,
+the watchdog sends one request through it every four minutes. On 2026-12-09
+that kept the connection up for two hours without a single reconnect. A failed
+request is logged to `agwatch.log` and not retried before the next interval.
+
 ### shunt-egress-bin
 
 The clients ship as their own package, like xray in `shunt-xray`: they are
@@ -138,21 +150,24 @@ by `packaging/build-egress.sh`. Where each one comes from is in
 - **awg**: built from `amnezia-vpn/amneziawg-tools`, tag v3.1.20260812.
   `awg-quick` is deliberately not used, because it rewrites the host's routes
   and resolver.
-- **trusttunnel_client** and **setup_wizard**: the TrustTunnel client 1.1.12
-  as released by AdGuard, signature verified against key
-  `28645AC9776EC4C00BCE2AFC0FE641E7235E2EC6`.
+- **trusttunnel_client**: the TrustTunnel client 1.3.0 as released by
+  AdGuard, signature verified against key
+  `28645AC9776EC4C00BCE2AFC0FE641E7235E2EC6`. Since 1.3.0 the setup wizard
+  is part of the client (`trusttunnel_client --setup-wizard`); clients
+  before it shipped a separate `setup_wizard`, which `build-egress.sh` then
+  requires and the TrustTunnel adapter uses when it is there.
 
 The package is not on the Releases page. Build it yourself from those
 upstream releases: `./packaging/build-egress.sh <dir>`, where `<dir>` holds the
-four binaries, already verified.
+three binaries (four for a TrustTunnel client before 1.3.0), already
+verified.
 
-Installed on the gateway since 2026-12-07: `shunt-egress-bin 1.1.12+awg3.1.20260812`.
+Installed on the gateway since 2026-12-09: `shunt-egress-bin 1.3.0+awg3.1.20260812`.
 The version names the TrustTunnel client and `awg`, not amneziawg-go.
 
     amneziawg-go        sha256 985ef484974e97949c969f0e26858d577485e7dc6e2a139d9a8156dd258cbaaf
     awg                 sha256 d3dff54316939fbeda3b148a859e574572db2753d8841ea8c5ce3ce25243a4d4
-    trusttunnel_client  sha256 34efac45a4e52c2b30f2bec266c2f81068d7160a1fb8b7da350e22013b619122
-    setup_wizard        sha256 ae308445545a8c2bdde79ee7c53c892e148a160094f95f7c8303b6294f67968d
+    trusttunnel_client  sha256 d543f9c826b5a3c445f59092b47bf15124b8113baa341f123eb8cee44d7ae3dc
 
 ## Keys
 

@@ -308,9 +308,18 @@ def validate(m) -> list[str]:
                 errs.append("%s.file: a plain file name" % w)
 
     h = m.get("health")
-    if h is not None and _obj(h, ("extra",), "health", errs):
+    if h is not None and _obj(h, ("extra", "keepalive"), "health", errs):
         if h.get("extra") is not None:
             _argv(h["extra"], "health.extra", errs)
+        if "keepalive" in h:
+            # Seconds between requests the watchdog sends through the egress
+            # while it is on, for a client that sends nothing while idle. A
+            # port rides its host's connection and has none of its own.
+            k = h["keepalive"]
+            if kind == "port":
+                errs.append("health.keepalive: a port rides its host's connection")
+            elif not (type(k) is int and 60 <= k <= 3600):
+                errs.append("health.keepalive: 60-3600 seconds")
 
     comp = m.get("component")
     if comp is not None and _obj(comp, ("name", "version", "version_re", "source"), "component", errs):

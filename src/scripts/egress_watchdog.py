@@ -465,14 +465,65 @@ def egress_concern(d: dict, why: str) -> tuple[str, str]:
             "Дом идёт через %s, на него это не влияет. %s" % (label, stopped))
 
 
+# TrustTunnel's client sends nothing while idle -- no keepalive for HTTP/2 or
+# TCP, and its health check runs only when traffic flows. An idle connection to
+# Riga is forgotten somewhere on the way (the provider's CGNAT, most likely)
+# after 15-25 minutes, while both ends would keep it for days; the first
+# request after that hangs until a health check times out, and the client
+# reconnects. On 2026-12-09 a request every four minutes kept it up for two
+# hours without one reconnect, where it had dropped every 10-30 minutes idle.
+# The driver says how often (health.keepalive); this runs once a minute, so a
+# poke is due one run early, which keeps every gap within the interval.
+KEEPALIVE_URL = "https://www.google.com/generate_204"
+KEEPALIVE_SLACK = 60
+
+
+def poke(socks: str) -> bool:
+    """One small request through the egress. True when it was answered."""
+    cmd = ["curl", "-s", "-o", "/dev/null", "-m", "15", "-w", "%{http_code}",
+           "--socks5-hostname", socks, KEEPALIVE_URL]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.stdout.strip() not in ("", "000")
+
+
+def keep_alive(state: dict, now: float | None = None) -> None:
+    """Poke every switched-on egress whose driver asks for it, when due."""
+    now = time.time() if now is None else now
+    try:
+        import egresses as eg
+        s = json.loads(SETTINGS.read_text())
+        due = []
+        for ident in eg.candidates(s):
+            every = eg.keepalive(ident)
+            last = state.get("keepalive", {}).get(ident, 0)
+            if every and now - last >= every - KEEPALIVE_SLACK:
+                due.append((ident, "%s:%s" % eg.socks(s, ident)))
+    except Exception:
+        return
+    for ident, socks in due:
+        # Counted done either way: a dead egress is the ladder's and the
+        # health monitor's to report, not a reason to poke it every minute.
+        state.setdefault("keepalive", {})[ident] = now
+        if not poke(socks):
+            log("keepalive через %s (%s) не прошёл" % (ident, socks))
+
+
 def main() -> int:
+    state = load_state()
+    try:
+        keep_alive(state)
+    except Exception as e:                       # never in the way of the rest
+        log("keepalive упал (не фатально): %s" % e)
+    save_state(state)
     wan = wan_iface()
     if not wan:
         log("WAN-интерфейс не настроен — проверять нечего")
         return 0
 
     d = dg.ladder(wan)
-    state = load_state()
 
     if d["healthy"]:
         if state.get("remedies", {}).get(REMEDY):
