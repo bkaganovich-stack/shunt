@@ -20,5 +20,5 @@
      "file": "upstream", "label": "Протокол"},
     {"key": "anti_dpi", "type": "bool", "label": "Anti-DPI"}
   ],
-  "health": {"extra": null}
+  "health": {"extra": null, "keepalive": 240}
 }

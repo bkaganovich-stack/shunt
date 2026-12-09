@@ -1,0 +1,42 @@
+#!/bin/sh
+# postinst for shunt-egress-bin.
+#
+# dpkg replaces a running client's binary, but the process keeps the old one
+# (its /proc/<pid>/exe reads "... (deleted)") until its driver restarts, which
+# can be days. A client runs in shunt-driver-client@<id> (Restart=no, bound to
+# shunt-driver@<id>, whose supervisor starts it), so on an upgrade restart
+# shunt-driver@<id> for each active client unit that runs one of this
+# package's binaries, and only if that binary really changed:
+# dpkg puts every file in anew, and an unchanged amneziawg-go carries the
+# house's traffic, so restarting it would cut the house off for nothing.
+#
+# Never fails the install: a driver that does not come back is the egress
+# watchdog's business, not dpkg's.
+set -e
+
+BIN=${SHUNT_EGRESS_BIN:-/opt/shunt/egress/bin}
+CGROOT=${SHUNT_CGROUP_ROOT:-/sys/fs/cgroup}
+PROC=${SHUNT_PROC:-/proc}
+
+# Prints the unit's name if a process in it runs a binary from $BIN that
+# differs from the one now installed there.
+stale() {
+    cg=$(systemctl show -p ControlGroup --value "$1" 2>/dev/null) || return 0
+    [ -n "$cg" ] && [ -r "$CGROOT$cg/cgroup.procs" ] || return 0
+    for p in $(cat "$CGROOT$cg/cgroup.procs" 2>/dev/null); do
+        exe=$(readlink "$PROC/$p/exe" 2>/dev/null) || continue
+        path=${exe% (deleted)}
+        case "$path" in "$BIN"/*) ;; *) continue ;; esac
+        if ! cmp -s "$PROC/$p/exe" "$path"; then echo "$1"; return 0; fi
+    done
+}
+
+if [ "$1" = configure ] && [ -n "${2:-}" ] && [ -d "${SHUNT_SYSTEMD_RUN:-/run/systemd/system}" ]; then
+    for c in $(systemctl list-units --plain --no-legend --state=active 'shunt-driver-client@*' 2>/dev/null | awk '{print $1}'); do
+        [ -n "$(stale "$c")" ] || continue
+        id=${c#shunt-driver-client@}; u="shunt-driver@${id%.service}.service"
+        echo "shunt-egress-bin: restarting $u, its client changed"
+        systemctl restart "$u" || echo "shunt-egress-bin: $u did not restart" >&2
+    done
+fi
+exit 0

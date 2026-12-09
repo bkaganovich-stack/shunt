@@ -216,6 +216,14 @@ def catalog(settings: dict) -> dict:
     return out
 
 
+def keepalive(ident: str) -> int | None:
+    """
+    Seconds between the watchdog's requests through the egress, for a driver
+    whose client sends nothing while idle (TrustTunnel); None for the rest.
+    """
+    return ((drivers().get(ident) or {}).get("health") or {}).get("keepalive")
+
+
 def label(settings: dict, ident: str) -> str:
     c = catalog(settings).get(ident)
     return c["label"] if c else ident

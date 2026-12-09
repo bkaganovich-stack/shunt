@@ -5,10 +5,12 @@ the client's config.
 
     adapter <bin> <credentials dir> <run dir>   (inputs as JSON on stdin)
 
-The setup wizard turns the export into a full client config, which would
-make a TUN client taking the default route; egress_config.tt_client keeps the
-endpoint and replaces the listener with SOCKS on the namespace's loopback,
-where the bridge reaches it. It also pins the endpoint to its IPv4 address --
+The setup wizard turns the export into a full client config. Since 1.3.0 it
+is part of the client (`trusttunnel_client --setup-wizard`, same options);
+before, it was a binary of its own, `setup_wizard`, which is used when it is
+there. The wizard's config would make a TUN client taking the default
+route; egress_config.tt_client keeps the endpoint and replaces the listener
+with SOCKS on the namespace's loopback, where the bridge reaches it. It also pins the endpoint to its IPv4 address --
 the namespace has no resolver -- so it is asked over DoH from here (the
 adapter runs in the namespace, before the client). The address goes to the
 runner as ENDPOINTS.
@@ -34,10 +36,15 @@ def main(argv):
         inputs = {}
     os.umask(0o077)
     wizard = os.path.join(run, "wizard.toml")
+    standalone = os.path.join(bin_dir, "setup_wizard")
+    if os.path.exists(standalone):
+        cmd = [standalone]
+    else:
+        cmd = [os.path.join(bin_dir, "trusttunnel_client"), "--setup-wizard"]
     try:
-        r = subprocess.run([os.path.join(bin_dir, "setup_wizard"), "--mode", "non-interactive",
-                            "--endpoint_config", os.path.join(cred, "endpoint"),
-                            "--settings", wizard], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(cmd + ["--mode", "non-interactive",
+                                  "--endpoint_config", os.path.join(cred, "endpoint"),
+                                  "--settings", wizard], capture_output=True, text=True, timeout=60)
         if r.returncode != 0:
             why = (r.stderr or r.stdout).strip()[-400:] or "exit code %d" % r.returncode
             print("setup_wizard: %s" % why, file=sys.stderr)

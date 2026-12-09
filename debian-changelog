@@ -1,3 +1,23 @@
+shunt (2.34.0~beta12) unstable; urgency=low
+
+  * TrustTunnel keepalive. The TrustTunnel client sends nothing while idle,
+    and an idle connection to Riga was forgotten on the way (most likely by
+    the provider's CGNAT) after 15-25 minutes: the first request after that
+    hung until a health check timed out, and the client reconnected, every
+    10-30 minutes of idle. A driver can now ask for a keepalive
+    (health.keepalive in driver.json, 60-3600 s), and the watchdog sends one
+    request through such an egress at that interval while it is switched
+    on. TrustTunnel asks for 240 s. On 2026-12-09 a request every four
+    minutes kept the connection up for two hours without one reconnect.
+  * TrustTunnel client 1.3.0. Its setup wizard is part of the client now
+    (trusttunnel_client --setup-wizard); the adapter uses a separate
+    setup_wizard only when one is installed, so it works with both.
+    build-egress.sh requires setup_wizard only for clients before 1.3.0, and
+    a shunt-egress-bin with 1.3.0 Breaks shunt << 2.34.0~beta12, whose
+    adapter needs the separate wizard. Manifest no. 3 vets 1.3.0.
+
+ -- Boris Kaganovich <bkaganovich@gmail.com>  Wed, 09 Dec 2026 14:00:00 +0300
+
 shunt (2.34.0~beta11) unstable; urgency=low
 
   * Component version check (component-updates stage 1, step 7b of the

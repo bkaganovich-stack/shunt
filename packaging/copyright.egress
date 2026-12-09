@@ -12,8 +12,8 @@ Copyright: Jason A. Donenfeld, Amnezia
 Source: https://github.com/amnezia-vpn/amneziawg-tools (tag v3.1.20260812, ee0f0a9aa34f)
 License: GPL-2.0-only
 
-Files: opt/shunt/egress/bin/trusttunnel_client opt/shunt/egress/bin/setup_wizard
+Files: opt/shunt/egress/bin/trusttunnel_client
 Copyright: AdGuard Software Ltd
-Source: https://github.com/TrustTunnel/TrustTunnelClient (release v1.1.12)
+Source: https://github.com/TrustTunnel/TrustTunnelClient (release v1.3.0)
 License: Apache-2.0
 Comment: Signed by AdGuard key 28645AC9776EC4C00BCE2AFC0FE641E7235E2EC6.

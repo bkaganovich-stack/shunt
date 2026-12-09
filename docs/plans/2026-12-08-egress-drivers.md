@@ -129,6 +129,10 @@ Field by field:
   a request", e.g. AmneziaWG's handshake age: a command printing seconds since
   the tunnel last heard its server. The health monitor's `check_awg` becomes
   the generic consumer of this.
+- **`health.keepalive`** — seconds (60-3600) between requests the watchdog
+  sends through the egress while it is switched on, for a client that sends
+  nothing while idle. TrustTunnel's asks for 240 (2.34.0~beta12). A port has
+  none: it rides its host's connection.
 - **`component`** — how stage 1 asks the installed version and where the
   vetted and upstream versions come from (`github` release + asset pattern,
   `apt` package, or `user` — the user uploads the binary and there is nothing
