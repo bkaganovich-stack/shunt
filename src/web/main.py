@@ -3977,7 +3977,13 @@ async def forget_egress_inputs(ident: str, u: str = Depends(auth_dep)):
     if ident == "fptn":
         raise HTTPException(400, "Токен FPTN заменяется на его карточке")
     s = load_settings()
-    if _eg.active(s) == ident:
+    # The house's egress, and every egress it rides on (WARP rides AmneziaWG):
+    # stopping its carrier would cut the house off as surely as stopping it.
+    carrying, e = set(), _eg.active(s)
+    while e and e not in carrying:
+        carrying.add(e)
+        e = (_eg.fixed().get(e) or {}).get("via")
+    if ident in carrying:
         raise HTTPException(400, "Через этот выход сейчас идёт трафик дома — сначала переключите дом на другой выход")
     if _eg.enabled(s, ident):
         s.setdefault("egresses", {}).setdefault(ident, {})["enabled"] = False

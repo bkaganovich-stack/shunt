@@ -352,3 +352,17 @@ def test_a_link_is_dropped_not_the_file_it_names(api, tmp_path):
 def test_only_a_drivers_own_uploads_can_be_forgotten(api, ident, code):
     client, *_ = api
     assert client.delete("/api/egresses/%s/inputs" % ident).status_code == code
+
+
+def test_the_carrier_of_the_house_egress_is_left_alone(api):
+    # WARP carries the house and rides AmneziaWG: deleting AmneziaWG's
+    # config would stop WARP's carrier and cut the house off.
+    client, state, runs, w = api
+    (w.egress / "amnezia").mkdir(parents=True)
+    (w.egress / "amnezia" / "awg.conf").write_text("[Interface]\n")
+    state.setdefault("egresses", {}).update(amnezia={"enabled": True}, warp={"enabled": True})
+    state["egress_active"] = "warp"
+    r = client.delete("/api/egresses/amnezia/inputs")
+    assert r.status_code == 400 and "трафик дома" in r.json()["detail"]
+    assert (w.egress / "amnezia" / "awg.conf").exists() and runs == []
+    assert state["egresses"]["amnezia"]["enabled"] is True
