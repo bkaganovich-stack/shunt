@@ -41,6 +41,7 @@ ARCH=$(dpkg --print-architecture)
 C="$STAGE/pkg"
 install -d "$C/DEBIAN" "$C/opt/shunt/egress/bin" "$C/usr/share/doc/shunt-egress-bin"
 for b in "${BINS[@]}"; do install -m 755 "$SRC/$b" "$C/opt/shunt/egress/bin/"; done
+install -m 755 "$ROOT/packaging/egress-bin.postinst" "$C/DEBIAN/postinst"
 install -m 644 "$ROOT/packaging/copyright.egress" "$C/usr/share/doc/shunt-egress-bin/copyright"
 printf 'shunt-egress-bin (%s) stable; urgency=medium\n\n  * TrustTunnel client %s (AdGuard release, signature verified),\n    amneziawg-go and amneziawg-tools %s built from upstream tags,\n    repackaged unmodified.\n\n -- Boris Kaganovich <bkaganovich@gmail.com>  %s\n' \
     "$VER" "$TT" "$AWG" "$(LC_ALL=C date -R)" | gzip -9nc > "$C/usr/share/doc/shunt-egress-bin/changelog.gz"

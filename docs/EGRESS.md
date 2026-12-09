@@ -162,6 +162,12 @@ upstream releases: `./packaging/build-egress.sh <dir>`, where `<dir>` holds the
 three binaries (four for a TrustTunnel client before 1.3.0), already
 verified.
 
+On an upgrade the package's postinst restarts `shunt-driver@<id>` for each
+running client whose binary changed; until then the client keeps running the
+old, deleted one. A client whose binary is byte for byte the same is left
+alone, so an upgrade that only moves the TrustTunnel client does not cut off
+the AmneziaWG egress that carries the house.
+
 Installed on the gateway since 2026-12-09: `shunt-egress-bin 1.3.0+awg3.1.20260812`.
 The version names the TrustTunnel client and `awg`, not amneziawg-go.
 
