@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.34.0"
+VERSION = "2.35.0~beta1"
 
 # ── Bootstrap db + features (import before app creation) ─────────────────────
 import db as _db
@@ -3960,6 +3960,54 @@ async def set_egress_input(ident: str, key: str, req: EgressInputReq, u: str = D
         subprocess.run(["systemctl", "restart", _eg.unit(ident)], capture_output=True)
         restarted = True
     return {"ok": True, "restarted": restarted}
+
+
+@app.delete("/api/egresses/{ident}/inputs")
+async def forget_egress_inputs(ident: str, u: str = Depends(auth_dep)):
+    """
+    Forget what was uploaded for a driver: every stored input and the
+    previous version kept beside it. The egress is switched off first, since
+    without them it is not configured. Refused while it carries the house,
+    and when it is the last egress switched on -- the house would go direct.
+    """
+    m = _eg.drivers().get(ident)
+    ins = [i for i in (m or {}).get("inputs", []) if _eg.stored(i)]
+    if not ins:
+        raise HTTPException(404, "У этого выхода нет сохранённых данных")
+    if ident == "fptn":
+        raise HTTPException(400, "Токен FPTN заменяется на его карточке")
+    s = load_settings()
+    # The house's egress, and every egress it rides on (WARP rides AmneziaWG):
+    # stopping its carrier would cut the house off as surely as stopping it.
+    carrying, e = set(), _eg.active(s)
+    while e and e not in carrying:
+        carrying.add(e)
+        e = (_eg.fixed().get(e) or {}).get("via")
+    if ident in carrying:
+        raise HTTPException(400, "Через этот выход сейчас идёт трафик дома — сначала переключите дом на другой выход")
+    if _eg.enabled(s, ident):
+        s.setdefault("egresses", {}).setdefault(ident, {})["enabled"] = False
+        if not _eg.candidates(s):
+            raise HTTPException(400, "Это последний включённый выход: без него весь трафик пошёл бы напрямую")
+        save_settings(s)
+        unit = _eg.unit(ident)
+        if unit:
+            subprocess.run(["systemctl", "disable", "--now", unit], capture_output=True)
+    d = _eg.EGRESS_DIR / ident
+    removed = 0
+    for i in ins:
+        f = d / i.get("file", i["key"])
+        for p in (f, f.with_name(f.name + ".prev")):
+            # A link (FPTN's token) is dropped, never the file it names.
+            if p.is_symlink() or p.exists():
+                p.unlink()
+                removed += 1
+    try:
+        d.rmdir()
+    except OSError:
+        pass                              # something else lives there: leave it
+    print("egress inputs forgotten: %s (%d files)" % (ident, removed), flush=True)
+    return {"ok": True, "removed": removed}
 
 
 @app.post("/api/egresses/{ident}/restore")
