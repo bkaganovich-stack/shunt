@@ -14,11 +14,11 @@
 #          installs the beta, and probes again. An egress that answered
 #          before and does not answer within two minutes after puts the
 #          release back by itself.
-# release  installs the kept release package (a downgrade), stops whatever
-#          driver units the beta started and removes their runtime drop-ins,
-#          then probes. The config snapshot is not restored by itself: a beta
-#          that changed a setting the user wants kept would lose it. The path
-#          is printed for a manual restore.
+# release  installs the kept release package (a downgrade) and probes. First it
+#          stops what only the beta has, or every driver if the release is
+#          from before drivers (2.33 and older). The config snapshot is not
+#          restored by itself: a beta that changed a setting the user wants
+#          kept would lose it. The path is printed for a manual restore.
 # status   installed version, the kept release, snapshots, egress probes.
 set -euo pipefail
 
@@ -62,8 +62,8 @@ probe() {   # prints "name=ok|down|off" for every egress; off = switched off
 
 kept() { ls "$KEEP"/shunt_*_all.deb 2>/dev/null | head -1; }
 
-# The egresses a beta runs as drivers, so the release's own units can take
-# them back: "<id>" for each shunt-driver@<id> that was enabled or running.
+# For a release from before drivers (2.33 and older): the egresses a beta runs
+# as drivers, so the release's own units can take them back: "<id>" for each shunt-driver@<id> that was enabled or running.
 stop_drivers() {
     MOVED=""
     for u in $(systemctl list-units --all --plain --no-legend 'shunt-driver@*' 2>/dev/null | awk '{print $1}') \
@@ -81,14 +81,50 @@ stop_drivers() {
     systemctl daemon-reload
 }
 
+# Going back to a release that runs its egresses as drivers itself (2.34.0 on):
+# they are left alone, and its postinst restarts them. Only what the beta's
+# package has and the release's has not is stopped, while its files are still
+# there. A driver from the signed store belongs to neither and is not touched.
+# $1: the release's files, one path per line.
+retire_beta_only() {
+    local f u id
+    for f in $(dpkg -L shunt 2>/dev/null | sed 's|^/usr/lib/|/lib/|'); do
+        grep -qxF "$f" <<<"$1" && continue
+        case "$f" in
+        /opt/shunt/drivers/*/*) ;;
+        /opt/shunt/drivers/*)
+            id=${f##*/}
+            systemctl disable --now "shunt-driver@$id.service" >/dev/null 2>&1 || true
+            rm -rf /run/systemd/system/shunt-driver*@"$id".service.d
+            echo "stopped the driver only the beta has: $id" ;;
+        /lib/systemd/system/*@.*) ;;
+        /lib/systemd/system/*.service|/lib/systemd/system/*.timer)
+            u=${f##*/}
+            systemctl disable --now "$u" >/dev/null 2>&1 || true
+            echo "stopped the unit only the beta has: $u" ;;
+        esac
+    done
+    systemctl daemon-reload
+}
+
 to_release() {
-    local deb; deb=$(kept)
+    local deb files; deb=$(kept)
     [ -n "$deb" ] || { echo "no kept release in $KEEP -- nothing to go back to" >&2; return 1; }
+    # Read before anything is stopped: a package that cannot be read must not
+    # cost the tunnels that run.
+    files=$(dpkg-deb -c "$deb" | awk '{print $6}' | sed 's|^\.||; s|/$||; s|^/usr/lib/|/lib/|') && [ -n "$files" ] || {
+        echo "cannot read $deb -- nothing was changed" >&2; return 1; }
     echo "== back to $(basename "$deb")"
-    stop_drivers
+    MOVED=""
+    if grep -qxF /lib/systemd/system/shunt-driver@.service <<<"$files"; then
+        retire_beta_only "$files"
+    else
+        stop_drivers
+    fi
     DEBIAN_FRONTEND=noninteractive apt-get -y -q install --allow-downgrades "$deb" >/dev/null || return 1
-    # The release's postinst restarts only what runs, and its unit for a
-    # moved egress does not run yet: bring each back under its old unit.
+    # A release from before drivers: its postinst restarts only what runs, and
+    # its unit for a moved egress does not run yet: bring each back under its
+    # old unit.
     for id in $MOVED; do
         # FPTN's release unit is its own; the others are shunt-egress@ instances.
         case "$id" in
